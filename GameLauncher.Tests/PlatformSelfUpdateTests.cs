@@ -323,7 +323,9 @@ namespace GameLauncher.Tests
             var exe = Write(OperatingSystem.IsWindows() ? "ArcanaLauncher.exe" : "ArcanaLauncher", "this launcher");
             // Stands in for a broken release: it exits at once on the arguments it is given.
             var broken = exe + ".new";
-            File.Copy(OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "PING.EXE") : "/bin/false", broken);
+            // macOS keeps false only in /usr/bin; Linux has it in both.
+            File.Copy(OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "PING.EXE")
+                : File.Exists("/usr/bin/false") ? "/usr/bin/false" : "/bin/false", broken);
             ILauncherUpdateTarget target;
             IInstanceGuard guard;
             if (OperatingSystem.IsWindows())
