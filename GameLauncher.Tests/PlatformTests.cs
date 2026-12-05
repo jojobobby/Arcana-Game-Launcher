@@ -134,7 +134,7 @@ namespace GameLauncher.Tests
         {
             if (OperatingSystem.IsWindows())
                 return new WindowsInstanceGuard("TidanGames.ArcanaLauncher.Test." + Guid.NewGuid().ToString("N"));
-            return new UnixInstanceGuard(dataDir, _folder);
+            return new UnixInstanceGuard(dataDir, TestPlatforms.SocketDir);
         }
 
         // Another thread stands in for another process: a Windows mutex can be taken again by the thread that holds it.
@@ -211,7 +211,7 @@ namespace GameLauncher.Tests
         public void ASocketLeftByALauncherThatDiedDoesNotBlockTheNextOne()
         {
             if (OperatingSystem.IsWindows()) return;
-            var guard = new UnixInstanceGuard(Path.Combine(_folder, "data"), _folder);
+            var guard = new UnixInstanceGuard(Path.Combine(_folder, "data"), TestPlatforms.SocketDir);
             const string name = "Show";
             File.WriteAllText(guard.SocketPath(name), "left behind");
             Assert.That(guard.Signal(name), Is.False);
@@ -230,8 +230,8 @@ namespace GameLauncher.Tests
         public void ALocalBuildAndAReleaseBuildNeverShareALockOrASocket()
         {
             if (OperatingSystem.IsWindows()) return;
-            var release = new UnixInstanceGuard(Path.Combine(_folder, "Arcana Launcher"), _folder);
-            var local = new UnixInstanceGuard(Path.Combine(_folder, "Arcana Launcher (local build)"), _folder);
+            var release = new UnixInstanceGuard(Path.Combine(_folder, "Arcana Launcher"), TestPlatforms.SocketDir);
+            var local = new UnixInstanceGuard(Path.Combine(_folder, "Arcana Launcher (local build)"), TestPlatforms.SocketDir);
             Assert.That(local.SocketPath("Show"), Is.Not.EqualTo(release.SocketPath("Show")));
             // macOS allows 104 bytes for a socket path: the name stays short whatever the data folder.
             Assert.That(Path.GetFileName(release.SocketPath("Show")).Length, Is.LessThanOrEqualTo(37));

@@ -58,6 +58,69 @@ namespace GameLauncher.Tests
                 LauncherRelease.Parse(Metadata("exe", "osx-x64", "ArcanaLauncher-mac-x64.app.tar.gz", Asset, "binary"), "linux-x64"));
         }
 
+        /// <summary>
+        /// launcher-metadata.json as the build-launcher workflow's release job writes it: the Windows job's file with the
+        /// macOS and Linux jobs' entries merged in (from a run of those steps; the Windows values are made up).
+        /// </summary>
+        private const string WorkflowMetadata = @"{
+  ""version"": ""1.0.999.0"",
+  ""release_tag"": ""v1.0.999.0"",
+  ""commit"": ""0000000000000000000000000000000000000000"",
+  ""build_date"": ""2026-12-05T09:00:00Z"",
+  ""file_name"": ""ArcanaLauncher.exe"",
+  ""file_size"": 49600000,
+  ""sha256"": ""1111111111111111111111111111111111111111111111111111111111111111"",
+  ""setup_file_name"": ""ArcanaLauncherSetup.exe"",
+  ""setup_size"": 51000000,
+  ""setup_sha256"": ""2222222222222222222222222222222222222222222222222222222222222222"",
+  ""signed"": false,
+  ""platforms"": {
+    ""osx-arm64"": {
+      ""file_name"": ""ArcanaLauncher-mac-arm64.app.tar.gz"",
+      ""file_size"": 44314064,
+      ""sha256"": ""aeea1fd5e5cf9a5881aa2af4c6b210a4e23b90bb39fed12006c918ba985d1bd3"",
+      ""launcher_sha256"": ""dec504ef8229c4392f5cf75850b3040e87ddb3ed6f782584256662006a231f3b"",
+      ""download_file_name"": ""ArcanaLauncher-mac-arm64.dmg"",
+      ""download_size"": 1048576,
+      ""download_sha256"": ""821683d734c4cc79d87eb9f174b3e99e1c2925703fca289795e7585bac56dbc6"",
+      ""signed"": false
+    },
+    ""osx-x64"": {
+      ""file_name"": ""ArcanaLauncher-mac-x64.app.tar.gz"",
+      ""file_size"": 45992210,
+      ""sha256"": ""ed1bdab86b0a748be6bed9007b3de2c2ab1f93aa767ad19f2c5d177b2c31f888"",
+      ""launcher_sha256"": ""be69d64a9cb268160f4716731ccdae69d6efb59450199bfb205ad3677a03292a"",
+      ""download_file_name"": ""ArcanaLauncher-mac-x64.dmg"",
+      ""download_size"": 1048576,
+      ""download_sha256"": ""638826d08252c166ed77c1aeb76bb64542225f3d598e2cf35addd61ac1c6bb68"",
+      ""signed"": false
+    },
+    ""linux-x64"": {
+      ""file_name"": ""ArcanaLauncher-linux-x64.tar.gz"",
+      ""file_size"": 41805886,
+      ""sha256"": ""8f298fb0a457b52ee4a991ade33bf222d5722e381f2392d46881f22a3bf5e806"",
+      ""launcher_sha256"": ""2fcad03a5a9cc413db4e66a2cf2543f9de8d8d3cd90b45e1e5b6f93b251428e2"",
+      ""download_file_name"": ""ArcanaLauncher-linux-x64.tar.gz"",
+      ""download_size"": 41805886,
+      ""download_sha256"": ""8f298fb0a457b52ee4a991ade33bf222d5722e381f2392d46881f22a3bf5e806"",
+      ""signed"": false
+    }
+  }
+}";
+
+        [TestCase(null, "ArcanaLauncher.exe", "1111111111111111111111111111111111111111111111111111111111111111")]
+        [TestCase("osx-arm64", "ArcanaLauncher-mac-arm64.app.tar.gz", "dec504ef8229c4392f5cf75850b3040e87ddb3ed6f782584256662006a231f3b")]
+        [TestCase("osx-x64", "ArcanaLauncher-mac-x64.app.tar.gz", "be69d64a9cb268160f4716731ccdae69d6efb59450199bfb205ad3677a03292a")]
+        [TestCase("linux-x64", "ArcanaLauncher-linux-x64.tar.gz", "2fcad03a5a9cc413db4e66a2cf2543f9de8d8d3cd90b45e1e5b6f93b251428e2")]
+        public void EveryPlatformReadsTheMetadataTheWorkflowWrites(string key, string file, string launcherSha256)
+        {
+            var release = LauncherRelease.Parse(WorkflowMetadata, key);
+            Assert.That(release.Version, Is.EqualTo("1.0.999.0"));
+            Assert.That(release.FileName, Is.EqualTo(file));
+            Assert.That(release.LauncherSha256, Is.EqualTo(launcherSha256));
+            Assert.That(release.AssetUrl("https://x/releases"), Is.EqualTo("https://x/releases/download/v1.0.999.0/" + file));
+        }
+
         [TestCase("../ArcanaLauncher-linux-x64.tar.gz")]
         [TestCase("dir/ArcanaLauncher-linux-x64.tar.gz")]
         [TestCase("ArcanaLauncher-linux-x64.zip")]
@@ -272,7 +335,7 @@ namespace GameLauncher.Tests
             {
                 File.SetUnixFileMode(broken, UnixFiles.Executable);
                 target = new LinuxBinaryUpdateTarget(exe, _root);
-                guard = new UnixInstanceGuard(Path.Combine(_root, "data"), _root);
+                guard = new UnixInstanceGuard(Path.Combine(_root, "data"), TestPlatforms.SocketDir);
             }
             var updates = new LauncherSelfUpdate(_server.Client(), Releases, target, guard, FakeServer.NoWait());
             var letGo = 0;

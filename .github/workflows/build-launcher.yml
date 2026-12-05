@@ -25,6 +25,11 @@ concurrency:
   group: build-launcher-${{ github.ref }}
   cancel-in-progress: true
 
+# Avalonia's build tasks report usage unless told not to; the .NET CLI likewise.
+env:
+  AVALONIA_TELEMETRY_OPTOUT: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+
 jobs:
   build:
     runs-on: windows-latest
@@ -177,18 +182,265 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  # macOS: Arcana Launcher.app for Apple silicon and for Intel, each in a disk image with an Applications link (the
+  # download), and as .app.tar.gz (what an installed launcher updates itself from; GameLauncher/Platform/Unix/
+  # MacBundleUpdateTarget.cs). Ad-hoc signed until a Developer ID is set up: the signing and notarization steps run only
+  # when their secrets exist (README, "Signing").
+  mac:
+    runs-on: macos-15
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [arm64, x64]
+    env:
+      VERSION: 1.0.${{ github.run_number }}.0
+      APP: staging/Arcana Launcher.app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      # The platform code (tar.gz unpacking, the lock and socket, the 0600 settings file) on macOS itself.
+      - name: Test
+        if: ${{ matrix.arch == 'arm64' }}
+        run: dotnet test GameLauncher.Tests/GameLauncher.Tests.csproj -c Release --verbosity normal
+
+      # Single-file, self-contained; the Skia and Avalonia libraries stay beside the executable inside the bundle, so
+      # they are signed with it.
+      - name: Publish
+        run: |
+          dotnet publish GameLauncher/GameLauncher.csproj -c Release -r osx-${{ matrix.arch }} --self-contained true \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false -p:EnableCompressionInSingleFile=true \
+            -p:DebugType=none -p:DebugSymbols=false -p:ArcanaReleaseBuild=true \
+            -p:Version=$VERSION -p:AssemblyVersion=$VERSION -p:FileVersion=$VERSION -o publish
+          file publish/ArcanaLauncher
+
+      - name: Assemble Arcana Launcher.app
+        run: |
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp publish/ArcanaLauncher publish/*.dylib "$APP/Contents/MacOS/"
+          chmod 0755 "$APP/Contents/MacOS/ArcanaLauncher"
+          cp installer/mac/ArcanaLauncher.icns "$APP/Contents/Resources/"
+          sed "s/VERSION/$VERSION/g" installer/mac/Info.plist > "$APP/Contents/Info.plist"
+          plutil -lint "$APP/Contents/Info.plist"
+          if grep -q '<key>LSFileQuarantineEnabled</key>' "$APP/Contents/Info.plist"; then echo "::error::LSFileQuarantineEnabled must stay unset"; exit 1; fi
+          find staging -print
+
+      # With MACOS_CERTIFICATE_P12_BASE64: Developer ID, hardened runtime, timestamp. Without: ad-hoc ("-"), which
+      # Apple silicon needs to run anything at all.
+      - name: Sign
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+        run: |
+          if [ -n "$MACOS_CERTIFICATE_P12_BASE64" ]; then
+            keychain="$RUNNER_TEMP/signing.keychain-db"
+            keychain_password="$(uuidgen)"
+            security create-keychain -p "$keychain_password" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
+            security unlock-keychain -p "$keychain_password" "$keychain"
+            echo "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+            security import "$RUNNER_TEMP/signing.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+            rm -f "$RUNNER_TEMP/signing.p12"
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
+            security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+            identity="$MACOS_SIGNING_IDENTITY"
+            for lib in "$APP"/Contents/MacOS/*.dylib; do
+              codesign --force --options runtime --timestamp --sign "$identity" "$lib"
+            done
+            codesign --force --options runtime --timestamp --entitlements installer/mac/entitlements.plist --sign "$identity" "$APP"
+            echo "SIGNED=developer-id" >> "$GITHUB_ENV"
+          else
+            for lib in "$APP"/Contents/MacOS/*.dylib; do
+              codesign --force --sign - "$lib"
+            done
+            codesign --force --sign - "$APP"
+            echo "SIGNED=ad-hoc" >> "$GITHUB_ENV"
+            echo "::warning::Arcana Launcher for macOS is ad-hoc signed; players use Open Anyway once (README)."
+          fi
+          codesign --verify --strict --verbose=2 "$APP"
+          codesign --display --verbose=2 "$APP"
+
+      - name: Build the disk image
+        env:
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+        run: |
+          mkdir dmg
+          cp -R "$APP" dmg/
+          ln -s /Applications dmg/Applications
+          dmg="ArcanaLauncher-mac-${{ matrix.arch }}.dmg"
+          # hdiutil now and then reports the volume busy on hosted runners: try again before failing.
+          for attempt in 1 2 3; do
+            if hdiutil create -volname "Arcana Launcher" -srcfolder dmg -ov -format UDZO "$dmg"; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 10
+          done
+          if [ "$SIGNED" = "developer-id" ]; then
+            codesign --force --timestamp --sign "$MACOS_SIGNING_IDENTITY" "$dmg"
+          fi
+          hdiutil verify "$dmg"
+
+      # Needs a Developer ID signature and an Apple ID app-specific password. The ticket is stapled to the disk image
+      # and to the app, so Gatekeeper accepts both offline.
+      - name: Notarize
+        if: ${{ env.SIGNED == 'developer-id' }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          if [ -z "$APPLE_ID" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPLE_APP_SPECIFIC_PASSWORD" ]; then
+            echo "::warning::Signed with a Developer ID but not notarized: APPLE_ID, APPLE_TEAM_ID or APPLE_APP_SPECIFIC_PASSWORD is missing."
+            exit 0
+          fi
+          dmg="ArcanaLauncher-mac-${{ matrix.arch }}.dmg"
+          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" --wait
+          xcrun stapler staple "$dmg"
+          xcrun stapler staple "$APP"
+
+      # The self-update payload: the bundle alone, regular files and folders only (the launcher refuses anything else),
+      # without macOS metadata files.
+      - name: Package the self-update
+        run: |
+          payload="ArcanaLauncher-mac-${{ matrix.arch }}.app.tar.gz"
+          COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata -czf "$payload" -C staging "Arcana Launcher.app"
+          kinds="$(tar -tvzf "$payload" | cut -c1 | sort -u | tr -d '\n')"
+          if [ "$kinds" != "-d" ]; then echo "::error::$payload holds entries other than files and folders ($kinds)"; exit 1; fi
+          tar -tzf "$payload"
+
+      # This platform's entry under "platforms" in launcher-metadata.json (merged in the release job). launcher_sha256
+      # is the executable's, what a running launcher compares itself with; the download fields are the disk image.
+      - name: Describe the release files
+        run: |
+          key="osx-${{ matrix.arch }}"
+          payload="ArcanaLauncher-mac-${{ matrix.arch }}.app.tar.gz"
+          dmg="ArcanaLauncher-mac-${{ matrix.arch }}.dmg"
+          jq -n --arg key "$key" --arg file "$payload" --argjson size "$(stat -f%z "$payload")" \
+            --arg sha "$(shasum -a 256 "$payload" | cut -d' ' -f1)" \
+            --arg launcher "$(shasum -a 256 "$APP/Contents/MacOS/ArcanaLauncher" | cut -d' ' -f1)" \
+            --arg download "$dmg" --argjson download_size "$(stat -f%z "$dmg")" \
+            --arg download_sha "$(shasum -a 256 "$dmg" | cut -d' ' -f1)" --argjson signed "$([ "$SIGNED" = developer-id ] && echo true || echo false)" \
+            '{($key): {file_name: $file, file_size: $size, sha256: $sha, launcher_sha256: $launcher,
+              download_file_name: $download, download_size: $download_size, download_sha256: $download_sha, signed: $signed}}' \
+            > "platform-$key.json"
+          cat "platform-$key.json"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Arcana-Launcher-mac-${{ matrix.arch }}-${{ env.VERSION }}
+          path: |
+            ArcanaLauncher-mac-${{ matrix.arch }}.dmg
+            ArcanaLauncher-mac-${{ matrix.arch }}.app.tar.gz
+            platform-osx-${{ matrix.arch }}.json
+          retention-days: 30
+          if-no-files-found: error
+
+  # Linux: one self-contained binary for 64-bit Linux (glibc), in ArcanaLauncher-linux-x64.tar.gz. That file is both the
+  # download and what an installed launcher updates itself from (GameLauncher/Platform/Unix/LinuxBinaryUpdateTarget.cs).
+  # Built on Ubuntu 22.04 so the binary runs on that glibc and newer.
+  linux:
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: 1.0.${{ github.run_number }}.0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Test
+        run: dotnet test GameLauncher.Tests/GameLauncher.Tests.csproj -c Release --verbosity normal
+
+      # Everything inside the one file (the Skia and HarfBuzz libraries unpack themselves on first start), so the
+      # self-update swaps a single file. InvariantGlobalization is set for Linux in the project: no ICU package needed.
+      - name: Publish
+        run: |
+          dotnet publish GameLauncher/GameLauncher.csproj -c Release -r linux-x64 --self-contained true \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true \
+            -p:DebugType=none -p:DebugSymbols=false -p:ArcanaReleaseBuild=true \
+            -p:Version=$VERSION -p:AssemblyVersion=$VERSION -p:FileVersion=$VERSION -o publish
+          file publish/ArcanaLauncher
+
+      - name: Package
+        run: |
+          mkdir pkg
+          cp publish/ArcanaLauncher pkg/
+          chmod 0755 pkg/ArcanaLauncher
+          tar --owner=0 --group=0 --numeric-owner -czf ArcanaLauncher-linux-x64.tar.gz -C pkg ArcanaLauncher
+          tar -tvzf ArcanaLauncher-linux-x64.tar.gz
+
+      - name: Describe the release files
+        run: |
+          file=ArcanaLauncher-linux-x64.tar.gz
+          jq -n --arg file "$file" --argjson size "$(stat -c%s "$file")" --arg sha "$(sha256sum "$file" | cut -d' ' -f1)" \
+            --arg launcher "$(sha256sum pkg/ArcanaLauncher | cut -d' ' -f1)" \
+            '{"linux-x64": {file_name: $file, file_size: $size, sha256: $sha, launcher_sha256: $launcher,
+              download_file_name: $file, download_size: $size, download_sha256: $sha, signed: false}}' > platform-linux-x64.json
+          cat platform-linux-x64.json
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Arcana-Launcher-linux-x64-${{ env.VERSION }}
+          path: |
+            ArcanaLauncher-linux-x64.tar.gz
+            platform-linux-x64.json
+          retention-days: 30
+          if-no-files-found: error
+
   release:
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, mac, linux]
     steps:
-      - name: Download artifact
+      - name: Download artifacts
         uses: actions/download-artifact@v4
         with:
-          name: Arcana-Launcher-${{ needs.build.outputs.version }}
+          pattern: Arcana-Launcher-*
+          merge-multiple: true
           path: release-assets
+
+      # The Windows job's launcher-metadata.json keeps its top-level fields as they are (every Windows launcher since
+      # 1.0.10 reads them); the other platforms are added under "platforms", which older launchers never look at.
+      - name: Add the macOS and Linux files to launcher-metadata.json
+        run: |
+          cd release-assets
+          jq -s 'add' platform-osx-arm64.json platform-osx-x64.json platform-linux-x64.json > platforms.json
+          jq --slurpfile platforms platforms.json '. + {platforms: $platforms[0]}' launcher-metadata.json > merged.json
+          mv merged.json launcher-metadata.json
+          rm platforms.json platform-*.json
+          cat launcher-metadata.json
+          ls -la
 
       - name: Compose release notes
         run: |
+          # Not jq -e: it fails on false, which every unsigned build has.
+          MAC_SIGNED="$(jq -r '.platforms["osx-arm64"].signed' release-assets/launcher-metadata.json)"
           {
             echo "## Arcana Launcher ${{ needs.build.outputs.version }}"
             echo ""
@@ -198,8 +450,18 @@ jobs:
             echo ""
             echo "- **ArcanaLauncherSetup.exe**: the installer. It installs Arcana Launcher for your Windows account (no admin rights) with a Start menu shortcut, then Arcana Launcher installs the game and keeps it up to date."
             echo "- **ArcanaLauncher.exe**: the launcher on its own. Installed launchers update themselves from it."
-            echo "- **launcher-metadata.json**: the version, sizes and SHA-256 of both files."
+            echo "- **ArcanaLauncher-mac-arm64.dmg**: for Macs with Apple silicon (M1 and later). Open it and drag Arcana Launcher into Applications."
+            echo "- **ArcanaLauncher-mac-x64.dmg**: for Macs with an Intel processor."
+            echo "- **ArcanaLauncher-linux-x64.tar.gz**: for 64-bit Linux. Unpack it and run ArcanaLauncher; it offers to install itself with a menu entry."
+            echo "- **ArcanaLauncher-mac-arm64.app.tar.gz**, **ArcanaLauncher-mac-x64.app.tar.gz**: what installed Mac launchers update themselves from."
+            echo "- **launcher-metadata.json**: the version, sizes and SHA-256 of every file (macOS and Linux under \`platforms\`)."
             echo ""
+            if [ "$MAC_SIGNED" != "true" ]; then
+              echo "### If macOS says Arcana Launcher cannot be opened"
+              echo ""
+              echo "The Mac app is not notarized yet. Open **System Settings**, then **Privacy & Security**, and click **Open Anyway** beside Arcana Launcher. macOS asks once."
+              echo ""
+            fi
             if [ "${{ needs.build.outputs.signed }}" != "true" ]; then
               echo "### If Windows says it protected your PC"
               echo ""
@@ -224,7 +486,11 @@ jobs:
             --notes-file release-notes.md \
             --target "${{ github.sha }}" \
             --latest="$LATEST" \
-            release-assets/ArcanaLauncher.exe release-assets/ArcanaLauncherSetup.exe release-assets/launcher-metadata.json
+            release-assets/ArcanaLauncher.exe release-assets/ArcanaLauncherSetup.exe \
+            release-assets/ArcanaLauncher-mac-arm64.dmg release-assets/ArcanaLauncher-mac-x64.dmg \
+            release-assets/ArcanaLauncher-mac-arm64.app.tar.gz release-assets/ArcanaLauncher-mac-x64.app.tar.gz \
+            release-assets/ArcanaLauncher-linux-x64.tar.gz \
+            release-assets/launcher-metadata.json
 
       # Launchers up to 1.0.9 read releases/download/latest/... (the tag named "latest"), and the oldest ones
       # YamanoRealmsLauncher.exe. That release is updated in place, never deleted (deleting it 404'd every link

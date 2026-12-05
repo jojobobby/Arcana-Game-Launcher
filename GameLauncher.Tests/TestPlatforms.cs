@@ -26,6 +26,13 @@ namespace GameLauncher.Tests
             }
         }
 
+        /// <summary>
+        /// Where the tests' Unix sockets go: the temp folder itself, as on macOS in use. A folder inside it would pass the
+        /// 104-byte socket path limit under macOS's long per-user temp folder. Names are hashed per data folder, so each
+        /// test's are its own.
+        /// </summary>
+        public static string SocketDir => Path.GetTempPath();
+
         /// <summary>An installer used only for the URLs it asks.</summary>
         public static ClientInstaller Installer(LauncherChannel channel, IGameClientFormat format = null) =>
             new ClientInstaller(new FakeServer().Client(), channel, format ?? Windows, Path.GetTempPath(), Path.GetTempPath(),

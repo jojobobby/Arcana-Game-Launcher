@@ -19,7 +19,9 @@ namespace GameLauncher
     /// the macOS and Linux assets, which older launchers never look at:
     ///   "platforms": { "linux-x64": { "file_name", "file_size", "sha256", "launcher_sha256" }, "osx-arm64": {...}, ... }
     /// sha256 is the downloaded file's; launcher_sha256 the executable's inside it, which is what a running launcher can
-    /// compare itself with.
+    /// compare itself with. Each entry also names the file a player downloads (download_file_name, download_size,
+    /// download_sha256: the disk image on macOS, the same tar.gz on Linux) and whether it is signed; the launcher reads
+    /// neither.
     /// </summary>
     internal sealed class LauncherRelease
     {

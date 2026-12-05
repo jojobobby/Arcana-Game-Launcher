@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Arcana Launcher.app's Info.plist; build-launcher.yml fills in VERSION. No LSFileQuarantineEnabled: files the
+     launcher writes (the game it installs, the launcher bundle it swaps in) carry no quarantine flag, so they start
+     without a Gatekeeper prompt. Only the first download from the browser needs Open Anyway. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Arcana Launcher</string>
+    <key>CFBundleDisplayName</key>
+    <string>Arcana Launcher</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.tidangames.arcanalauncher</string>
+    <key>CFBundleExecutable</key>
+    <string>ArcanaLauncher</string>
+    <key>CFBundleIconFile</key>
+    <string>ArcanaLauncher</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>VERSION</string>
+    <key>CFBundleVersion</key>
+    <string>VERSION</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>12.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.games</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright 2026 Tidan Games LLC</string>
+</dict>
+</plist>
