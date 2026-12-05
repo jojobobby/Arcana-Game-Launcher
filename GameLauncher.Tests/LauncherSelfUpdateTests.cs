@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using GameLauncher.Platform.Windows;
 using NUnit.Framework;
 
 namespace GameLauncher.Tests
@@ -26,7 +27,7 @@ namespace GameLauncher.Tests
             _exe = Path.Combine(_root, "ArcanaLauncher.exe");
             File.WriteAllText(_exe, "this launcher");
             _server = new FakeServer();
-            _update = new LauncherSelfUpdate(_server.Client(), Releases, _exe, FakeServer.NoWait());
+            _update = new LauncherSelfUpdate(_server.Client(), Releases, new WindowsExeUpdateTarget(_exe), instance: null, FakeServer.NoWait());
         }
 
         [TearDown]
@@ -128,7 +129,7 @@ namespace GameLauncher.Tests
         {
             var release = LauncherRelease.Parse(Metadata("x", tag));
             Assert.That(release.ReleaseTag, Is.Null);
-            Assert.That(release.ExeUrl(Releases), Is.EqualTo(Releases + "/latest/download/ArcanaLauncher.exe"));
+            Assert.That(release.AssetUrl(Releases), Is.EqualTo(Releases + "/latest/download/ArcanaLauncher.exe"));
         }
 
         [Test]
@@ -170,7 +171,7 @@ namespace GameLauncher.Tests
         }
 
         // The whole self-update rests on this: Windows lets a running exe be renamed (not deleted).
-        [Test]
+        [Test, Platform("Win")]
         public void ARunningExeCanBeSwappedOut()
         {
             var running = Path.Combine(_root, "Running.exe");

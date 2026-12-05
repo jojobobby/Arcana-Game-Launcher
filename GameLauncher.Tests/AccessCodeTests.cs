@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using GameLauncher.Platform;
 using NUnit.Framework;
 
 namespace GameLauncher.Tests
@@ -21,6 +22,8 @@ namespace GameLauncher.Tests
         private const string DevMetadata = "https://devapp.tidansrealm.com/client/metadata";
         private const string DevDownload = "https://devapp.tidansrealm.com/client/download";
         private const string LiveMetadata = "https://app.tidansrealm.com/client/metadata";
+        private const string DevLinuxMetadata = "https://devapp.tidansrealm.com/client/linux/metadata";
+        private const string DevMacDownload = "https://devapp.tidansrealm.com/client/mac/download";
 
         private string _temp;
         private FakeServer _server;
@@ -70,7 +73,7 @@ namespace GameLauncher.Tests
         });
 
         private ClientInstaller Installer(LauncherChannel channel) =>
-            new ClientInstaller(_http, channel, Path.Combine(_temp, "launcher"), Path.Combine(_temp, "downloads"),
+            new ClientInstaller(_http, channel, TestPlatforms.Windows, Path.Combine(_temp, "launcher"), Path.Combine(_temp, "downloads"),
                 FakeServer.NoWait(new List<TimeSpan>()), folder => false, drive => null, TimeSpan.FromMilliseconds(300));
 
         private byte[] PublishLocked(string build, params (string Name, string Body)[] files)
@@ -89,7 +92,7 @@ namespace GameLauncher.Tests
             _codes.Set("https://devapp.tidansrealm.com", Code);
             var urls = new[]
             {
-                DevMetadata, DevDownload,
+                DevMetadata, DevDownload, DevLinuxMetadata, DevMacDownload,
                 LiveMetadata,
                 "https://devapp.tidansrealm.com/account/verify",
                 "https://devapp.tidansrealm.com/",
@@ -103,7 +106,7 @@ namespace GameLauncher.Tests
                 Open(url);
                 (await _http.GetAsync(url)).Dispose();
             }
-            Assert.That(_sent.Where(s => s.Code != null).Select(s => s.Url), Is.EquivalentTo(new[] { DevMetadata, DevDownload }));
+            Assert.That(_sent.Where(s => s.Code != null).Select(s => s.Url), Is.EquivalentTo(new[] { DevMetadata, DevDownload, DevLinuxMetadata, DevMacDownload }));
             Assert.That(_sent.Where(s => s.Code != null).Select(s => s.Code), Is.All.EqualTo(Code));
         }
 
@@ -179,13 +182,14 @@ namespace GameLauncher.Tests
 
         // ---- how it is kept ----
 
-        [Test]
+        // DPAPI: the file holds the code encrypted for this Windows user, as since 1.0.10.
+        [Test, Platform("Win")]
         public void TheCodeIsRememberedButNeverWrittenInTheClear()
         {
-            var path = Path.Combine(_temp, LauncherSettings.FileName);
-            new LauncherSettings { Channel = "development", DevelopmentCode = Code }.Save(path);
+            var path = Path.Combine(_temp, LauncherPaths.SettingsFileName);
+            new LauncherSettings { Channel = "development", DevelopmentCode = Code }.Save(path, TestPlatforms.Secrets);
             Assert.That(File.ReadAllText(path), Does.Not.Contain(Code));
-            var loaded = LauncherSettings.Load(path);
+            var loaded = LauncherSettings.Load(path, TestPlatforms.Secrets);
             Assert.That(loaded.DevelopmentCode, Is.EqualTo(Code));
             Assert.That(loaded.Channel, Is.EqualTo("development"));
         }
@@ -193,22 +197,23 @@ namespace GameLauncher.Tests
         [Test]
         public void SettingsWithoutACodeStillLoad()
         {
-            var path = Path.Combine(_temp, LauncherSettings.FileName);
+            var path = Path.Combine(_temp, LauncherPaths.SettingsFileName);
             File.WriteAllText(path, "{\"channel\":\"development\"}");
-            Assert.That(LauncherSettings.Load(path).DevelopmentCode, Is.Null);
-            Assert.That(LauncherSettings.Load(path).Channel, Is.EqualTo("development"));
-            new LauncherSettings { Channel = "production" }.Save(path);
-            Assert.That(LauncherSettings.Load(path).DevelopmentCode, Is.Null);
+            Assert.That(LauncherSettings.Load(path, TestPlatforms.Secrets).DevelopmentCode, Is.Null);
+            Assert.That(LauncherSettings.Load(path, TestPlatforms.Secrets).Channel, Is.EqualTo("development"));
+            new LauncherSettings { Channel = "production" }.Save(path, TestPlatforms.Secrets);
+            Assert.That(LauncherSettings.Load(path, TestPlatforms.Secrets).DevelopmentCode, Is.Null);
         }
 
-        [TestCase("not base64 !!")]
-        [TestCase("AAAA")]
+        // On macOS and Linux the file holds the code as typed (0600), so only an empty one is no code there.
+        [TestCase("not base64 !!", IncludePlatform = "Win")]
+        [TestCase("AAAA", IncludePlatform = "Win")]
         [TestCase("")]
         public void ADamagedSavedCodeIsNoCode(string stored)
         {
-            var path = Path.Combine(_temp, LauncherSettings.FileName);
+            var path = Path.Combine(_temp, LauncherPaths.SettingsFileName);
             File.WriteAllText(path, "{\"channel\":\"development\",\"development_code\":\"" + stored + "\"}");
-            var loaded = LauncherSettings.Load(path);
+            var loaded = LauncherSettings.Load(path, TestPlatforms.Secrets);
             Assert.That(loaded.DevelopmentCode, Is.Null);
             Assert.That(loaded.Channel, Is.EqualTo("development"));
         }

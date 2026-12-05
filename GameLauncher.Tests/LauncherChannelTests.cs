@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using GameLauncher.Platform;
 using NUnit.Framework;
 
 namespace GameLauncher.Tests
@@ -12,8 +13,8 @@ namespace GameLauncher.Tests
         {
             Assert.That(LauncherChannel.FromArgs(new string[0]), Is.SameAs(LauncherChannel.Production));
             Assert.That(LauncherChannel.Production.ServerUrl, Is.EqualTo("https://app.tidansrealm.com"));
-            Assert.That(LauncherChannel.Production.MetadataUrl, Is.EqualTo("https://app.tidansrealm.com/client/metadata"));
-            Assert.That(LauncherChannel.Production.DownloadUrl, Is.EqualTo("https://app.tidansrealm.com/client/download"));
+            Assert.That(TestPlatforms.Installer(LauncherChannel.Production).MetadataUrl, Is.EqualTo("https://app.tidansrealm.com/client/metadata"));
+            Assert.That(TestPlatforms.Installer(LauncherChannel.Production).DownloadUrl, Is.EqualTo("https://app.tidansrealm.com/client/download"));
             Assert.That(LauncherChannel.Production.InstallDirName, Is.EqualTo("Arcana"));
             Assert.That(LauncherChannel.Production.Arguments(), Is.Empty);
         }
@@ -47,7 +48,7 @@ namespace GameLauncher.Tests
             var local = LauncherChannel.Development.WithServer("http://127.0.0.1:8123/");
             Assert.That(local.Name, Is.EqualTo("development"));
             Assert.That(local.InstallDirName, Is.EqualTo("Arcana-development"));
-            Assert.That(local.MetadataUrl, Is.EqualTo("http://127.0.0.1:8123/client/metadata"));
+            Assert.That(TestPlatforms.Installer(local).MetadataUrl, Is.EqualTo("http://127.0.0.1:8123/client/metadata"));
             Assert.That(local.Label, Does.Contain("test server"));
         }
     }
@@ -147,7 +148,7 @@ namespace GameLauncher.Tests
         public void Setup()
         {
             _folder = Path.Combine(Path.GetTempPath(), "arcana-settings-" + Guid.NewGuid());
-            _path = Path.Combine(_folder, LauncherSettings.FileName);
+            _path = Path.Combine(_folder, LauncherPaths.SettingsFileName);
         }
 
         [TearDown]
@@ -159,11 +160,11 @@ namespace GameLauncher.Tests
         [Test]
         public void TheChoiceSurvivesARestart()
         {
-            new LauncherSettings { Channel = "development" }.Save(_path);
-            Assert.That(LauncherSettings.Load(_path).Channel, Is.EqualTo("development"));
-            new LauncherSettings { Channel = "production" }.Save(_path);
-            Assert.That(LauncherSettings.Load(_path).Channel, Is.EqualTo("production"));
-            Assert.That(Directory.GetFiles(_folder).Select(Path.GetFileName), Is.EqualTo(new[] { LauncherSettings.FileName }), "no temp file left");
+            new LauncherSettings { Channel = "development" }.Save(_path, TestPlatforms.Secrets);
+            Assert.That(LauncherSettings.Load(_path, TestPlatforms.Secrets).Channel, Is.EqualTo("development"));
+            new LauncherSettings { Channel = "production" }.Save(_path, TestPlatforms.Secrets);
+            Assert.That(LauncherSettings.Load(_path, TestPlatforms.Secrets).Channel, Is.EqualTo("production"));
+            Assert.That(Directory.GetFiles(_folder).Select(Path.GetFileName), Is.EqualTo(new[] { LauncherPaths.SettingsFileName }), "no temp file left");
         }
 
         [TestCase(null)]
@@ -178,7 +179,7 @@ namespace GameLauncher.Tests
                 Directory.CreateDirectory(_folder);
                 File.WriteAllText(_path, content);
             }
-            var settings = LauncherSettings.Load(_path);
+            var settings = LauncherSettings.Load(_path, TestPlatforms.Secrets);
             Assert.That(settings.Channel, Is.Null);
             Assert.That(LauncherChannel.FromName(settings.Channel), Is.SameAs(LauncherChannel.Production));
         }

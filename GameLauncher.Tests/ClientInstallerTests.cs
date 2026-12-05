@@ -44,7 +44,7 @@ namespace GameLauncher.Tests
         }
 
         private ClientInstaller Make(LauncherChannel channel, string root) =>
-            new ClientInstaller(_server.Client(), channel, root, _downloads, FakeServer.NoWait(_waits),
+            new ClientInstaller(_server.Client(), channel, TestPlatforms.Windows, root, _downloads, FakeServer.NoWait(_waits),
                 folder => _gameRunning, drive => _freeBytes, TimeSpan.FromMilliseconds(300));
 
         private string Game(string file) => Path.Combine(_root, "Arcana", file);
@@ -302,7 +302,9 @@ namespace GameLauncher.Tests
             Assert.That(File.Exists(Game("Arcana.exe")), Is.True);
         }
 
-        [Test]
+        // Windows: a file another program has open blocks its delete. macOS and Linux delete open files; there the
+        // running-game check (UninstallWaitsForTheGameToClose) is what keeps a game's folder in place.
+        [Test, Platform("Win")]
         public async Task UninstallWithAFileInUseLeavesEveryFileInPlace()
         {
             Publish("build-one", ("Arcana.exe", "game"), ("lime.ndll", "native"), ("zz-last.txt", "x"));

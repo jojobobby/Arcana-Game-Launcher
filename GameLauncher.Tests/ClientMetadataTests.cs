@@ -10,7 +10,7 @@ namespace GameLauncher.Tests
         [Test]
         public void ReadsWhatTheBuildScriptWrites()
         {
-            var metadata = ClientMetadata.Parse(FakeServer.Metadata(Zip), LauncherChannel.Production);
+            var metadata = ClientMetadata.Parse(FakeServer.Metadata(Zip), LauncherChannel.Production, TestPlatforms.Windows);
             Assert.That(metadata.Build, Is.EqualTo("8a991dfa1c24"));
             Assert.That(metadata.Version, Is.EqualTo("5.2.9"));
             Assert.That(metadata.Sha256, Is.EqualTo(FakeServer.Sha256(Zip)));
@@ -22,7 +22,7 @@ namespace GameLauncher.Tests
         public void ADevelopmentClientIsNeverInstalledByAProductionLauncher()
         {
             var error = Assert.Throws<LauncherException>(() =>
-                ClientMetadata.Parse(FakeServer.Metadata(Zip, channel: "development"), LauncherChannel.Production));
+                ClientMetadata.Parse(FakeServer.Metadata(Zip, channel: "development"), LauncherChannel.Production, TestPlatforms.Windows));
             Assert.That(error.Message, Does.Contain("development"));
         }
 
@@ -36,7 +36,7 @@ namespace GameLauncher.Tests
         public void TheExecutableMustBeAPlainExeName(string executable)
         {
             Assert.Throws<LauncherException>(() =>
-                ClientMetadata.Parse(FakeServer.Metadata(Zip, executable: executable), LauncherChannel.Production));
+                ClientMetadata.Parse(FakeServer.Metadata(Zip, executable: executable), LauncherChannel.Production, TestPlatforms.Windows));
         }
 
         [TestCase("not-a-hash")]
@@ -44,21 +44,21 @@ namespace GameLauncher.Tests
         public void TheHashMustBeSha256(string sha256)
         {
             Assert.Throws<LauncherException>(() =>
-                ClientMetadata.Parse(FakeServer.Metadata(Zip, sha256: sha256), LauncherChannel.Production));
+                ClientMetadata.Parse(FakeServer.Metadata(Zip, sha256: sha256), LauncherChannel.Production, TestPlatforms.Windows));
         }
 
         [Test]
         public void AnAbsurdSizeIsRefusedBeforeDownloading()
         {
             Assert.Throws<LauncherException>(() =>
-                ClientMetadata.Parse(FakeServer.Metadata(Zip, size: 10L * 1024 * 1024 * 1024), LauncherChannel.Production));
+                ClientMetadata.Parse(FakeServer.Metadata(Zip, size: 10L * 1024 * 1024 * 1024), LauncherChannel.Production, TestPlatforms.Windows));
         }
 
         [Test]
         public void ABuildIdIsRequired()
         {
             Assert.Throws<LauncherException>(() =>
-                ClientMetadata.Parse(FakeServer.Metadata(Zip, build: ""), LauncherChannel.Production));
+                ClientMetadata.Parse(FakeServer.Metadata(Zip, build: ""), LauncherChannel.Production, TestPlatforms.Windows));
         }
 
         private static readonly (string, string)[] Files = { ("Arcana.exe", "game"), ("licenses/sdl2.txt", "zlib") };
@@ -66,7 +66,7 @@ namespace GameLauncher.Tests
         [Test]
         public void ReadsTheFileListAndInstallSize()
         {
-            var metadata = ClientMetadata.Parse(FakeServer.Metadata(Zip, files: Files), LauncherChannel.Production);
+            var metadata = ClientMetadata.Parse(FakeServer.Metadata(Zip, files: Files), LauncherChannel.Production, TestPlatforms.Windows);
             Assert.That(metadata.Manifest.Select(e => e.Path), Is.EqualTo(new[] { "Arcana.exe", "licenses/sdl2.txt" }));
             Assert.That(metadata.Manifest[1].Sha256, Is.EqualTo(FakeServer.Sha256("zlib")));
             Assert.That(metadata.UnpackedSize, Is.EqualTo(8));
@@ -76,7 +76,7 @@ namespace GameLauncher.Tests
         [Test]
         public void AServerWithoutAFileListIsBudgetedAtThreeTimesTheZip()
         {
-            var metadata = ClientMetadata.Parse(FakeServer.Metadata(Zip), LauncherChannel.Production);
+            var metadata = ClientMetadata.Parse(FakeServer.Metadata(Zip), LauncherChannel.Production, TestPlatforms.Windows);
             Assert.That(metadata.Manifest, Is.Null);
             Assert.That(metadata.UnpackedSize, Is.EqualTo(Zip.Length * 3));
         }
@@ -93,21 +93,21 @@ namespace GameLauncher.Tests
         {
             var files = new[] { ("Arcana.exe", "game"), (path.Replace("\\", "\\\\"), "x") };
             Assert.Throws<LauncherException>(() =>
-                ClientMetadata.Parse(FakeServer.Metadata(Zip, files: files), LauncherChannel.Production));
+                ClientMetadata.Parse(FakeServer.Metadata(Zip, files: files), LauncherChannel.Production, TestPlatforms.Windows));
         }
 
         [Test]
         public void AFileListWithoutTheExecutableIsRefused()
         {
             Assert.Throws<LauncherException>(() =>
-                ClientMetadata.Parse(FakeServer.Metadata(Zip, files: new[] { ("lime.ndll", "x") }), LauncherChannel.Production));
+                ClientMetadata.Parse(FakeServer.Metadata(Zip, files: new[] { ("lime.ndll", "x") }), LauncherChannel.Production, TestPlatforms.Windows));
         }
 
         [Test]
         public void AnInstallSizeThatDoesNotAddUpIsRefused()
         {
             var json = FakeServer.Metadata(Zip, files: Files).Replace("\"unpacked_size\": 8", "\"unpacked_size\": 9");
-            Assert.Throws<LauncherException>(() => ClientMetadata.Parse(json, LauncherChannel.Production));
+            Assert.Throws<LauncherException>(() => ClientMetadata.Parse(json, LauncherChannel.Production, TestPlatforms.Windows));
         }
 
         [Test]
@@ -115,7 +115,7 @@ namespace GameLauncher.Tests
         {
             var files = new[] { ("Arcana.exe", "game"), ("arcana.EXE", "game") };
             Assert.Throws<LauncherException>(() =>
-                ClientMetadata.Parse(FakeServer.Metadata(Zip, files: files), LauncherChannel.Production));
+                ClientMetadata.Parse(FakeServer.Metadata(Zip, files: files), LauncherChannel.Production, TestPlatforms.Windows));
         }
 
         [Test]
@@ -128,7 +128,7 @@ namespace GameLauncher.Tests
                 "    \"unpacked_size\":  53722112,\n    \"files\":  [ \"Arcana.exe\", \"lime.ndll\" ],\n    \"manifest\":  [\n" +
                 "        { \"path\":  \"Arcana.exe\", \"size\":  45493760, \"sha256\":  \"97f5c3802040918a3a2563fb658606c45a8985aef455bbde73cb211d209bedae\" },\n" +
                 "        { \"path\":  \"lime.ndll\", \"size\":  8228352, \"sha256\":  \"ffa28f9436a91a39859ec87568fb910135cfec3dd65d0c973f3e90f210d81610\" }\n    ]\n}";
-            var metadata = ClientMetadata.Parse(json, LauncherChannel.Production);
+            var metadata = ClientMetadata.Parse(json, LauncherChannel.Production, TestPlatforms.Windows);
             Assert.That(metadata.Build, Is.EqualTo("b46063466648"));
             Assert.That(metadata.Manifest, Has.Count.EqualTo(2));
             Assert.That(metadata.UnpackedSize, Is.EqualTo(53722112));
