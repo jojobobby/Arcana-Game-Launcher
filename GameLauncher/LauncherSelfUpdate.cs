@@ -240,6 +240,8 @@ namespace GameLauncher
         public async Task<bool> RestartIntoAsync(string staged, string version, IEnumerable<string> arguments, Action letGo, Action takeBack)
         {
             var installed = _target.InstallPath;
+            // Nothing may be read from the install path once another launcher is there.
+            LoadedAssemblies.LoadAll();
             Swap(installed, staged);
             var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using (_instance.Listen(StartedSignal(Environment.ProcessId), () => started.TrySetResult(true)))

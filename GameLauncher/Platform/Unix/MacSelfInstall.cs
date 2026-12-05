@@ -16,6 +16,10 @@ namespace GameLauncher.Platform.Unix
     {
         public const string Applications = "/Applications";
 
+        /// <summary>The window's banner: one line of text, as every banner has (the window shows it in Preview too).</summary>
+        public static readonly MoveHint Hint = new MoveHint("Move Arcana Launcher to Applications",
+            "Drag it into Applications so it can update itself.", "Open Applications", Applications);
+
         private readonly MacBundleUpdateTarget _self;
 
         public MacSelfInstall(MacBundleUpdateTarget self)
@@ -47,9 +51,7 @@ namespace GameLauncher.Platform.Unix
                 return null;
             }
             Log.Info($"Asking to move Arcana Launcher to {Applications}: {why}.");
-            return new MoveHint("Move Arcana Launcher to Applications",
-                "It can't update itself from here. Drag it into Applications, then open it from there.",
-                "Open Applications", Applications);
+            return Hint;
         }
 
         public void RecordInstalledVersion()

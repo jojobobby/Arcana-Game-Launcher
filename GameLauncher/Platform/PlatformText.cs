@@ -42,7 +42,7 @@ namespace GameLauncher.Platform
                                  "Arcana Launcher will download it again. If it disappears again, ask for help at ",
             RemoveLauncherHint = "To remove the launcher too, delete the Arcana Launcher folder in ~/.local/share.",
             InstalledCopyHint = "This is another copy. Use the one in your applications menu.",
-            InstallOffer = "Its own folder and an applications menu entry. Your game comes along.",
+            InstallOffer = "Its own folder and a menu entry. Your game comes along.",
         };
 
         /// <summary>"Windows", "macOS", "Linux": "{OsName} did not let Arcana Launcher write to ...".</summary>

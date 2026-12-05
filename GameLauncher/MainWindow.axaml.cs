@@ -19,6 +19,7 @@ using Avalonia.Platform;
 using Avalonia.Threading;
 using GameLauncher.Dialogs;
 using GameLauncher.Platform;
+using GameLauncher.Platform.Unix;
 
 namespace GameLauncher
 {
@@ -1127,9 +1128,15 @@ namespace GameLauncher
                     UpdateProgress.Value = 100;
                     SetPlay("Play", "smallplay");
                     UpdateButton.IsEnabled = false;
-                    ShowBanner(BannerKind.Move, "Move Arcana Launcher to Applications",
-                        "It can't update itself from here. Drag it into Applications, then open it from there.",
-                        "Open Applications", null);
+                    ShowBanner(BannerKind.Move, MacSelfInstall.Hint.Title, MacSelfInstall.Hint.Text, MacSelfInstall.Hint.Button, null);
+                    break;
+                case "banner-installed":
+                    SetStatus("Ready to play", "app.tidansrealm.com", Green);
+                    UpdateProgress.Value = 100;
+                    SetPlay("Play", "smallplay");
+                    UpdateButton.IsEnabled = false;
+                    ShowBanner(BannerKind.OpenInstalled, $"Arcana Launcher is installed on this {_platform.Text.Computer}",
+                        _platform.Text.InstalledCopyHint, "Open Installed", null);
                     break;
                 case "code":
                 case "code-wrong":
