@@ -2,8 +2,9 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net9.0-windows</TargetFramework>
-    <UseWPF>true</UseWPF>
+    <!-- One build for Windows, macOS and Linux (Avalonia). The platform code is picked once at start-up
+         (Platform/LauncherPlatform.cs); nothing else asks which OS it runs on. -->
+    <TargetFramework>net9.0</TargetFramework>
     <RootNamespace>GameLauncher</RootNamespace>
     <AssemblyName>ArcanaLauncher</AssemblyName>
     <ApplicationIcon>ArcanaLauncher.ico</ApplicationIcon>
@@ -11,6 +12,10 @@
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+    <!-- App and MainWindow are built with their arguments (Program.cs), never by the XAML runtime loader. -->
+    <NoWarn>$(NoWarn);AVLN3001</NoWarn>
     <!-- Version overridden by CI via -p:Version=... -->
     <Version>1.0.0</Version>
     <Company>Tidan Games LLC</Company>
@@ -19,17 +24,30 @@
     <Description>Arcana Launcher</Description>
     <Copyright>Copyright 2026 Tidan Games LLC</Copyright>
     <NeutralLanguage>en-US</NeutralLanguage>
-    <!-- CI passes -p:ArcanaReleaseBuild=true. Only a release build updates itself from GitHub and offers the
-         installer; a local build never replaces itself with a published one (LauncherInfo.IsReleaseBuild). -->
+    <!-- CI passes -p:ArcanaReleaseBuild=true. Only a release build updates itself from GitHub and offers to install
+         itself; a local build never replaces itself with a published one (LauncherInfo.IsReleaseBuild). -->
     <ArcanaReleaseBuild Condition="'$(ArcanaReleaseBuild)' == ''">false</ArcanaReleaseBuild>
   </PropertyGroup>
 
+  <!-- The launcher shows English only, so a Linux player needs no ICU package. -->
+  <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux'))">
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
   <ItemGroup>
-    <Resource Include="Assets\Title_Screen_0.png" />
-    <Resource Include="Assets\Title_Screen_1.png" />
-    <Resource Include="Assets\Title_Screen_2.png" />
-    <Resource Include="Assets\Title_Screen_3.png" />
-    <Resource Include="Assets\Logo.png" />
+    <AvaloniaResource Include="Assets\**" />
+    <AvaloniaResource Include="ArcanaLauncher.ico" />
+    <!-- The icon the Linux install puts beside its applications menu entry (Platform/Unix/LinuxSelfInstall.cs). -->
+    <EmbeddedResource Include="Assets\ArcanaLauncher.png" LogicalName="ArcanaLauncher.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Simple" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
+    <!-- DPAPI for the access code on Windows (Platform/Windows/DpapiSecretStore.cs). -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="9.0.23" />
   </ItemGroup>
 
   <ItemGroup>

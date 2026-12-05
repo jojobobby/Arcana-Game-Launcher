@@ -1,0 +1,293 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:GameLauncher.Controls"
+        x:Class="GameLauncher.MainWindow"
+        Title="Arcana Launcher"
+        Icon="avares://ArcanaLauncher/ArcanaLauncher.ico"
+        WindowStartupLocation="CenterScreen"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        CanMaximize="False"
+        Focusable="True"
+        RenderOptions.RequiresFullOpacityHandling="True"
+        Background="#071018">
+    <!-- RequiresFullOpacityHandling: a dimmed control is dimmed as one layer, as WPF does it, not each part on its own
+         (which lets the button colour show through its label). -->
+
+    <Grid Name="Root" Width="696" Height="448" UseLayoutRounding="True" ClipToBounds="True">
+        <!-- Sized and placed by ShowBackground: filling the window, centred, cropped. -->
+        <Image Name="BackgroundImageA"
+               Stretch="Fill"
+               HorizontalAlignment="Left"
+               VerticalAlignment="Top"
+               RenderOptions.BitmapInterpolationMode="None"
+               RenderOptions.EdgeMode="Aliased"/>
+        <Image Name="BackgroundImageB"
+               Stretch="Fill"
+               HorizontalAlignment="Left"
+               VerticalAlignment="Top"
+               Opacity="0"
+               RenderOptions.BitmapInterpolationMode="None"
+               RenderOptions.EdgeMode="Aliased"/>
+
+        <Rectangle Fill="#66071118"/>
+        <Rectangle VerticalAlignment="Bottom" Height="174">
+            <Rectangle.Fill>
+                <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                    <GradientStop Color="#00000000" Offset="0"/>
+                    <GradientStop Color="#d9071118" Offset="0.55"/>
+                    <GradientStop Color="#f0071118" Offset="1"/>
+                </LinearGradientBrush>
+            </Rectangle.Fill>
+        </Rectangle>
+
+        <StackPanel VerticalAlignment="Top"
+                    HorizontalAlignment="Center"
+                    Margin="0,6,0,0">
+            <!-- 384x262 fitted into 300x136: drawn at the whole-pixel size and place WPF's layout rounding gave it. -->
+            <Border Width="300" Height="136">
+                <Image Source="avares://ArcanaLauncher/Assets/Logo.png"
+                       Width="199"
+                       Height="136"
+                       Margin="50,0,0,0"
+                       HorizontalAlignment="Left"
+                       Stretch="Fill"
+                       RenderOptions.BitmapInterpolationMode="HighQuality"/>
+            </Border>
+            <!-- Which servers: Live (production) or Development. Each has its own game folder; the pick is saved. -->
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Center"
+                        Margin="0,6,0,0">
+                <ToggleButton Name="LiveButton"
+                              Classes="segment"
+                              Content="Live"
+                              IsCheckedChanged="Live_IsCheckedChanged"
+                              Margin="0,0,6,0"/>
+                <ToggleButton Name="DevelopmentButton"
+                              Classes="segment"
+                              Content="Development"
+                              IsCheckedChanged="Development_IsCheckedChanged"/>
+            </StackPanel>
+        </StackPanel>
+
+        <!-- A copy run from outside its install offers to install itself; after a move, says so; on macOS, asks to be
+             moved to Applications when it cannot update where it is. -->
+        <Border Name="Banner"
+                IsVisible="False"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Width="548"
+                Margin="0,186,0,0"
+                Background="#e60b1822"
+                BorderBrush="#4f6b7a"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="14,6">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                    <controls:RoundedTextBlock Name="BannerTitle"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               Foreground="#fff8e8"/>
+                    <TextBlock Name="BannerText"
+                               FontSize="12"
+                               Foreground="#b9d7df"
+                               TextWrapping="Wrap"
+                               Margin="0,2,0,0"/>
+                </StackPanel>
+                <Button Name="BannerButton"
+                        Grid.Column="1"
+                        Classes="download"
+                        VerticalAlignment="Center"
+                        Click="Banner_Click"/>
+            </Grid>
+        </Border>
+
+        <Grid HorizontalAlignment="Center"
+              VerticalAlignment="Bottom"
+              Width="548"
+              MinHeight="176"
+              Margin="0,0,0,24"
+              RowDefinitions="Auto,Auto,Auto,Auto"
+              ColumnDefinitions="*,Auto">
+
+            <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,18,0">
+                <TextBlock Name="StatusText"
+                           Text="Checking for updates..."
+                           FontSize="18"
+                           FontWeight="SemiBold"
+                           Foreground="#fff8e8"/>
+                <TextBlock Name="DetailText"
+                           Text="app.tidansrealm.com"
+                           FontSize="12"
+                           Foreground="#b9d7df"
+                           TextWrapping="Wrap"
+                           Margin="0,4,0,0"/>
+            </StackPanel>
+
+            <StackPanel Grid.Row="0"
+                        Grid.Column="1"
+                        VerticalAlignment="Top">
+                <TextBlock Name="VersionText"
+                           FontSize="12"
+                           FontFamily="Consolas,Menlo,DejaVu Sans Mono,Liberation Mono"
+                           LineHeight="12"
+                           Padding="0,2,0,0"
+                           Foreground="#e7faff"
+                           TextAlignment="Right"/>
+                <TextBlock Name="LauncherVersionText"
+                           FontSize="12"
+                           FontFamily="Consolas,Menlo,DejaVu Sans Mono,Liberation Mono"
+                           LineHeight="12"
+                           Padding="0,2,0,0"
+                           Foreground="#9fb6c1"
+                           TextAlignment="Right"
+                           Margin="0,3,0,0"/>
+                <Button Name="OpenLogsLink"
+                        Classes="link"
+                        FontSize="12"
+                        HorizontalAlignment="Right"
+                        Margin="0,3,0,0"
+                        Click="OpenLogs_Click">
+                    <TextBlock Text="Open logs" TextDecorations="Underline"/>
+                </Button>
+            </StackPanel>
+
+            <ProgressBar Name="UpdateProgress"
+                         Classes="launcher"
+                         Grid.Row="1"
+                         Grid.ColumnSpan="2"
+                         Height="8"
+                         Margin="0,18,0,18"
+                         Minimum="0"
+                         Maximum="100"
+                         Value="0"
+                         Background="#293744"
+                         Foreground="#57d684"
+                         BorderThickness="0"/>
+
+            <Grid Grid.Row="2" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Name="ServerStatusDot"
+                             Width="9"
+                             Height="9"
+                             Fill="#7b8790"
+                             Margin="0,0,7,0"/>
+                    <TextBlock Name="ServerStatusText"
+                               Text="Server: checking"
+                               FontSize="12"
+                               Foreground="#d8f4ff"
+                               VerticalAlignment="Center"/>
+                    <TextBlock Text="  /  "
+                               FontSize="12"
+                               Foreground="#6d8794"
+                               VerticalAlignment="Center"/>
+                    <TextBlock Name="LatencyText"
+                               Text="-- ms"
+                               FontSize="12"
+                               Foreground="#d8f4ff"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button Name="OpenFolderButton"
+                            Classes="secondary"
+                            Content="Open Folder"
+                            Click="OpenFolder_Click"
+                            Margin="0,0,8,0"/>
+                    <Button Name="PlayButton"
+                            Classes="download"
+                            Content="Install"
+                            Click="Play_Click"/>
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <Button Name="UpdateButton"
+                Classes="update"
+                Content="Update"
+                Click="Update_Click"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Bottom"
+                Margin="18,0,0,18"/>
+        <StackPanel Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Bottom"
+                    Margin="0,0,18,18">
+            <Button Name="VerifyButton"
+                    Classes="secondary"
+                    Content="Verify Files"
+                    Click="Verify_Click"
+                    Margin="0,0,8,0"/>
+            <Button Name="UninstallButton"
+                    Classes="danger"
+                    Content="Uninstall"
+                    Click="Uninstall_Click"/>
+        </StackPanel>
+
+        <!-- Asked before the development servers open. The server checks the code (AccessCodes.cs); this only asks.
+             Last in the grid, so it covers the window and nothing under it takes a click or the Tab key. -->
+        <Grid Name="CodeOverlay"
+              IsVisible="False"
+              Background="#cc071018"
+              KeyboardNavigation.TabNavigation="Cycle">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Width="340"
+                    Background="#f20b1822"
+                    BorderBrush="#4f6b7a"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="18,14">
+                <StackPanel>
+                    <controls:RoundedTextBlock Text="Development access"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               Foreground="#fff8e8"/>
+                    <TextBlock Text="Enter the access code to play on the development servers."
+                               FontSize="12"
+                               Foreground="#b9d7df"
+                               TextWrapping="Wrap"
+                               Margin="0,2,0,0"/>
+                    <!-- Padding 10: the WPF PasswordBox's 8 plus the 2 px it insets its text by. -->
+                    <TextBox Name="CodeBox"
+                             Classes="code"
+                             PasswordChar="&#x25CF;"
+                             Height="34"
+                             MinHeight="0"
+                             MaxLength="128"
+                             Padding="10,0"
+                             VerticalContentAlignment="Center"
+                             FontSize="14"
+                             Foreground="#e7faff"
+                             CaretBrush="#e7faff"
+                             SelectionBrush="#662f68b7"
+                             SelectionForegroundBrush="#e7faff"
+                             Background="#132029"
+                             BorderBrush="#5d7c8d"
+                             BorderThickness="1"
+                             Margin="0,12,0,0"
+                             AutomationProperties.Name="Access code"/>
+                    <TextBlock Name="CodeError"
+                               IsVisible="False"
+                               FontSize="12"
+                               Foreground="#e65454"
+                               TextWrapping="Wrap"
+                               Margin="0,6,0,0"/>
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                Margin="0,12,0,0">
+                        <Button Name="CodeCancelButton"
+                                Classes="secondary"
+                                Content="Cancel"
+                                Click="CodeCancel_Click"
+                                Margin="0,0,8,0"/>
+                        <Button Name="CodeUnlockButton"
+                                Classes="download"
+                                Content="Unlock"
+                                Click="CodeUnlock_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

@@ -1,14 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
 
 namespace GameLauncher
 {
     /// <summary>
-    /// The launcher's log: %LocalAppData%\Arcana Launcher\logs\launcher.log, rolled at 1 MB with two older files kept
-    /// (launcher.1.log, launcher.2.log). One line per step, so a player's "it won't update" comes with what happened.
-    /// The Windows user name and profile folders are replaced the way the game's own log does it (ClientLog.scrubWith).
-    /// Logging never throws: a log that can't be written must not stop the launcher.
+    /// The launcher's log: launcher.log in the launcher's logs folder (Platform/LauncherPaths.cs), rolled at 1 MB with two
+    /// older files kept (launcher.1.log, launcher.2.log). One line per step, so a player's "it won't update" comes with
+    /// what happened. The user name and home folders are replaced (<see cref="LogScrubbing"/>), the way the game's own
+    /// log does it (ClientLog.scrubWith). Logging never throws: a log that can't be written must not stop the launcher.
     /// </summary>
     internal static class Log
     {
@@ -18,13 +19,15 @@ namespace GameLauncher
 
         private static readonly object Gate = new object();
         private static string _path;
+        private static LogScrubbing _scrubbing = LogScrubbing.None;
 
         public static string Directory { get; private set; }
 
-        public static void Init(string directory)
+        public static void Init(string directory, LogScrubbing scrubbing = null)
         {
             lock (Gate)
             {
+                _scrubbing = scrubbing ?? LogScrubbing.None;
                 try
                 {
                     System.IO.Directory.CreateDirectory(directory);
@@ -47,10 +50,10 @@ namespace GameLauncher
             var line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + level + " " + message;
             if (ex != null)
                 line += level == "ERROR" ? Environment.NewLine + ex : " (" + ex.GetType().Name + ": " + ex.Message + ")";
-            line = Scrub(line);
             lock (Gate)
             {
                 if (_path == null) return;
+                line = _scrubbing.Apply(line);
                 try
                 {
                     Roll();
@@ -78,30 +81,49 @@ namespace GameLauncher
 
         private static string Rolled(int index) =>
             Path.Combine(Directory, Path.GetFileNameWithoutExtension(FileName) + "." + index + Path.GetExtension(FileName));
+    }
 
-        private static readonly string LocalAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        private static readonly string UserProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        private static readonly string UserName = Environment.UserName;
+    /// <summary>
+    /// What the log replaces before a line is written: folders that hold the user name (either slash, any case) by a
+    /// token, then the user name itself as a word. Windows uses %LOCALAPPDATA%, %USERPROFILE% and %USERNAME% as since
+    /// 1.0.10; macOS and Linux use ~ and $USER.
+    /// </summary>
+    internal sealed class LogScrubbing
+    {
+        public static readonly LogScrubbing None = new LogScrubbing(Array.Empty<(string, string)>(), null, null);
 
-        public static string Scrub(string text) => Scrub(text, LocalAppData, UserProfile, UserName);
+        private readonly IReadOnlyList<(string Folder, string Token)> _folders;
+        private readonly string _userName;
+        private readonly string _userToken;
 
-        /// <summary>
-        /// <paramref name="text"/> with the folders <paramref name="localAppData"/> and <paramref name="userProfile"/> (either
-        /// slash, any case) and the word <paramref name="userName"/> replaced by %LOCALAPPDATA%, %USERPROFILE% and %USERNAME%.
-        /// LocalAppData goes first because it sits inside the profile. A name under 3 letters would match ordinary words.
-        /// </summary>
-        public static string Scrub(string text, string localAppData, string userProfile, string userName)
+        /// <param name="folders">Replaced in order: put a folder before the folder it sits in.</param>
+        public LogScrubbing(IReadOnlyList<(string Folder, string Token)> folders, string userName, string userToken)
+        {
+            _folders = folders;
+            _userName = userName;
+            _userToken = userToken;
+        }
+
+        /// <summary>LocalAppData goes first because it sits inside the profile.</summary>
+        public static LogScrubbing Windows(string localAppData, string userProfile, string userName) =>
+            new LogScrubbing(new[] { (localAppData, "%LOCALAPPDATA%"), (userProfile, "%USERPROFILE%") }, userName, "%USERNAME%");
+
+        public static LogScrubbing Unix(string home, string userName) =>
+            new LogScrubbing(new[] { (home, "~") }, userName, "$USER");
+
+        /// <summary>A folder or a name under 3 letters would match ordinary words, so it is left alone.</summary>
+        public string Apply(string text)
         {
             if (string.IsNullOrEmpty(text)) return text;
-            foreach (var (folder, token) in new[] { (localAppData, "%LOCALAPPDATA%"), (userProfile, "%USERPROFILE%") })
+            foreach (var (folder, token) in _folders)
             {
                 if (string.IsNullOrEmpty(folder) || folder.Length < 3) continue;
                 foreach (var form in new[] { folder, folder.Replace('\\', '/') })
                     text = Regex.Replace(text, Regex.Escape(form), token.Replace("$", "$$"), RegexOptions.IgnoreCase);
             }
-            if (!string.IsNullOrEmpty(userName) && userName.Length >= 3)
-                text = Regex.Replace(text, "(?<![A-Za-z0-9])" + Regex.Escape(userName) + "(?![A-Za-z0-9])", "%USERNAME%",
-                    RegexOptions.IgnoreCase);
+            if (!string.IsNullOrEmpty(_userName) && _userName.Length >= 3)
+                text = Regex.Replace(text, "(?<![A-Za-z0-9])" + Regex.Escape(_userName) + "(?![A-Za-z0-9])",
+                    _userToken.Replace("$", "$$"), RegexOptions.IgnoreCase);
             return text;
         }
     }

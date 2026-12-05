@@ -2,13 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using GameLauncher.Platform;
 
 namespace GameLauncher
 {
@@ -27,7 +27,7 @@ namespace GameLauncher
     {
         NotInstalled,
         Ready,
-        /// <summary>The install is there but Arcana.exe is gone: almost always an antivirus quarantine.</summary>
+        /// <summary>The install is there but the game's executable is gone: almost always an antivirus quarantine.</summary>
         ExeMissing,
         /// <summary>A file is missing or the wrong size, or the version file is unreadable.</summary>
         Damaged,
@@ -80,15 +80,16 @@ namespace GameLauncher
     /// Installs the native client the game server serves. The server bakes in the client built from its own commit
     /// (Arcana repo: .github/workflows client job -> realm-server-master/client-files -> ClientReleaseStore), so asking
     /// the server we are about to play on is what keeps the two in step; the server also refuses any other build
-    /// (ClientBuildGate).
-    ///   GET {server}/client/metadata  -> build id, sha256, size, executable, manifest
-    ///   GET {server}/client/download  -> Arcana-client.zip (resumable)
+    /// (ClientBuildGate). Each platform has its own route and package (Platform/IGameClientFormat.cs):
+    ///   GET {server}{route}/metadata  -> build id, sha256, size, executable, manifest
+    ///   GET {server}{route}/download  -> the package (resumable)
     /// An install is current when its build id equals the server's. The id is the git tree of the client source, not a
     /// hash of the exe, so an unchanged client is never downloaded twice.
     ///
-    /// The install is replaced as a whole: the zip is verified, unpacked beside the install, every file checked against
-    /// the manifest, and only then swapped in by renaming folders, so a failed, corrupt or cancelled update never touches
-    /// a working install. The last two zips stay in the downloads folder, so going back a build needs no download.
+    /// The install is replaced as a whole: the package is verified, unpacked beside the install, every file checked
+    /// against the manifest, and only then swapped in by renaming folders, so a failed, corrupt or cancelled update never
+    /// touches a working install. The last two packages stay in the downloads folder, so going back a build needs no
+    /// download.
     /// </summary>
     internal sealed class ClientInstaller
     {
@@ -97,43 +98,52 @@ namespace GameLauncher
         /// <summary>What launcher 1.0.9 and older left beside the install while downloading.</summary>
         private const string LegacyDownloadFileName = "Arcana-client.zip.download";
         private const long DiskMargin = 50L * 1024 * 1024;
-        private const int ZipsKept = 2;
+        private const int PackagesKept = 2;
 
         private readonly HttpClient _http;
         private readonly LauncherChannel _channel;
+        private readonly IGameClientFormat _format;
         private readonly string _root;
         private readonly string _downloads;
         private readonly RetryPolicy _retry;
         private readonly Downloader _downloader;
         private readonly Func<string, bool> _gameRunningIn;
         private readonly Func<string, long?> _freeBytes;
+        private readonly Func<string, string> _volumeOf;
 
         public string InstallDir { get; }
         public LauncherChannel Channel => _channel;
+        public string MetadataUrl => _channel.ServerUrl + _format.Route + "/metadata";
+        public string DownloadUrl => _channel.ServerUrl + _format.Route + "/download";
 
         private volatile bool _swapping;
 
         /// <summary>True for the moment the install folders are being renamed: closing then could lose the game folder.</summary>
         public bool IsSwapping => _swapping;
 
-        /// <param name="root">The folder holding the channel folders (the launcher's own folder).</param>
-        /// <param name="downloadsDir">Where zips are downloaded and kept; a subfolder per channel is used.</param>
-        public ClientInstaller(HttpClient http, LauncherChannel channel, string root, string downloadsDir,
+        /// <param name="format">This platform's route, package and executable (Platform/IGameClientFormat.cs).</param>
+        /// <param name="root">The folder holding the channel folders (LauncherPaths.GameRoot).</param>
+        /// <param name="downloadsDir">Where packages are downloaded and kept; a subfolder per channel is used.</param>
+        public ClientInstaller(HttpClient http, LauncherChannel channel, IGameClientFormat format, string root, string downloadsDir,
             RetryPolicy retry = null, Func<string, bool> gameRunningIn = null, Func<string, long?> freeBytes = null,
-            TimeSpan? stall = null)
+            TimeSpan? stall = null, Func<string, string> volumeOf = null)
         {
             _http = http;
             _channel = channel;
+            _format = format;
             _root = root;
             _downloads = Path.Combine(downloadsDir, channel.Name);
             _retry = retry ?? RetryPolicy.Default;
             _downloader = new Downloader(http, stall, _retry);
-            _gameRunningIn = gameRunningIn ?? (folder => GameProcesses.AnyRunningFrom(folder, "Arcana.exe"));
+            _gameRunningIn = gameRunningIn ?? format.AnyRunningFrom;
             _freeBytes = freeBytes ?? Disk.FreeBytes;
+            _volumeOf = volumeOf ?? LauncherPlatform.Current.VolumeOf;
             InstallDir = Path.Combine(root, channel.InstallDirName);
         }
 
         public bool IsGameRunning() => Directory.Exists(InstallDir) && _gameRunningIn(InstallDir);
+
+        private string InInstall(string relative) => Path.Combine(InstallDir, relative.Replace('/', Path.DirectorySeparatorChar));
 
         /// <summary>The install if it can be started (version file read and the exe there), else null.</summary>
         public InstalledClient ReadInstalled()
@@ -165,7 +175,7 @@ namespace GameLauncher
                         Build = root.GetProperty("build").GetString(),
                         Version = root.GetProperty("version").GetString(),
                         Channel = root.TryGetProperty("channel", out var channel) ? channel.GetString() : _channel.Name,
-                        ExePath = Path.Combine(InstallDir, executable),
+                        ExePath = InInstall(_format.LaunchFile(executable)),
                     };
                 }
             }
@@ -238,7 +248,7 @@ namespace GameLauncher
                 try
                 {
                     using (var timeout = RetryPolicy.WithTimeout(cancel, RetryPolicy.RequestTimeout))
-                    using (var response = await _http.GetAsync(_channel.MetadataUrl, timeout.Token).ConfigureAwait(false))
+                    using (var response = await _http.GetAsync(MetadataUrl, timeout.Token).ConfigureAwait(false))
                     {
                         var status = (int)response.StatusCode;
                         if (status == 404)
@@ -255,7 +265,7 @@ namespace GameLauncher
                         var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
                         if (!response.IsSuccessStatusCode)
                             body = "HTTP " + status + " " + body;
-                        return ClientMetadata.Parse(body, _channel);
+                        return ClientMetadata.Parse(body, _channel, _format);
                     }
                 }
                 catch (Exception ex) when (ex is HttpRequestException || ex is RetryableException ||
@@ -266,7 +276,7 @@ namespace GameLauncher
                         : "the server took too long to answer";
                     if (retry >= _retry.Delays.Count)
                     {
-                        Log.Warn($"Giving up on {_channel.MetadataUrl}: {reason}");
+                        Log.Warn($"Giving up on {MetadataUrl}: {reason}");
                         throw new LauncherException("Can't reach the game server",
                             $"Arcana Launcher couldn't get the game's version from {new Uri(_channel.ServerUrl).Host} ({reason}).\n\n" +
                             "Check your connection. If it is fine, the server may be restarting: try again in a minute.", ex);
@@ -291,7 +301,7 @@ namespace GameLauncher
             try
             {
                 using (var timeout = RetryPolicy.WithTimeout(cancel, TimeSpan.FromSeconds(10)))
-                using (var request = new HttpRequestMessage(HttpMethod.Get, _channel.MetadataUrl))
+                using (var request = new HttpRequestMessage(HttpMethod.Get, MetadataUrl))
                 {
                     if (!string.IsNullOrEmpty(etag)) request.Headers.TryAddWithoutValidation("If-None-Match", etag);
                     using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false))
@@ -304,7 +314,7 @@ namespace GameLauncher
                         if (response.IsSuccessStatusCode)
                         {
                             var body = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
-                            poll.Metadata = ClientMetadata.Parse(body, _channel);
+                            poll.Metadata = ClientMetadata.Parse(body, _channel, _format);
                             poll.ETag = response.Headers.ETag?.ToString();
                         }
                     }
@@ -328,7 +338,7 @@ namespace GameLauncher
             try
             {
                 using (var timeout = RetryPolicy.WithTimeout(cancel, TimeSpan.FromSeconds(10)))
-                using (var request = new HttpRequestMessage(HttpMethod.Get, _channel.MetadataUrl))
+                using (var request = new HttpRequestMessage(HttpMethod.Get, MetadataUrl))
                 {
                     if (code != null) request.Headers.TryAddWithoutValidation(AccessCodes.Header, code);
                     using (var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false))
@@ -354,12 +364,12 @@ namespace GameLauncher
         /// </summary>
         public void EnsureDiskSpace(ClientMetadata metadata)
         {
-            var zip = ZipPathFor(metadata);
-            var have = File.Exists(zip) ? metadata.FileSize : File.Exists(zip + ".part") ? new FileInfo(zip + ".part").Length : 0;
+            var package = PackagePathFor(metadata);
+            var have = File.Exists(package) ? metadata.FileSize : File.Exists(package + ".part") ? new FileInfo(package + ".part").Length : 0;
             var needs = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
             void Need(string folder, long bytes)
             {
-                var drive = Path.GetPathRoot(Path.GetFullPath(folder)) ?? folder;
+                var drive = _volumeOf(folder) ?? folder;
                 needs[drive] = (needs.TryGetValue(drive, out var sum) ? sum : 0) + bytes;
             }
             Need(_downloads, Math.Max(0, metadata.FileSize - have) + DiskMargin);
@@ -372,13 +382,13 @@ namespace GameLauncher
                 {
                     Log.Warn($"Not enough space on {need.Key}: need {need.Value}, free {free.Value}.");
                     throw new LauncherException("Not enough disk space",
-                        $"Arcana needs {Disk.Megabytes(need.Value)} free on {need.Key.TrimEnd('\\')}. You have {Disk.Megabytes(free.Value)}.\n\n" +
+                        $"Arcana needs {Disk.Megabytes(need.Value)} free on {Disk.VolumeName(need.Key)}. You have {Disk.Megabytes(free.Value)}.\n\n" +
                         "Free some space, then try again.");
                 }
             }
         }
 
-        public string ZipPathFor(ClientMetadata metadata) => Path.Combine(_downloads, metadata.Sha256 + ".zip");
+        public string PackagePathFor(ClientMetadata metadata) => Path.Combine(_downloads, metadata.Sha256 + _format.PackageExtension);
 
         /// <summary>Progress runs 0..100. The current install is untouched unless the new one is complete and checked.</summary>
         public async Task InstallAsync(ClientMetadata metadata, IProgress<InstallProgress> progress, CancellationToken cancel = default)
@@ -388,7 +398,7 @@ namespace GameLauncher
                 throw new LauncherException("Game is running", "Close Arcana, then update again.");
             EnsureDiskSpace(metadata);
 
-            var zip = ZipPathFor(metadata);
+            var package = PackagePathFor(metadata);
             var staged = InstallDir + ".new";
             var retired = InstallDir + ".old";
             var clock = Stopwatch.StartNew();
@@ -397,17 +407,21 @@ namespace GameLauncher
             {
                 var download = progress == null ? null
                     : new SyncProgress<DownloadProgress>(p => progress.Report(new InstallProgress(InstallStage.Downloading, 85 * p.Fraction, p)));
-                await _downloader.FetchAsync(_channel.DownloadUrl, zip, metadata.FileSize, metadata.Sha256, metadata.DownloadETag,
+                await _downloader.FetchAsync(DownloadUrl, package, metadata.FileSize, metadata.Sha256, metadata.DownloadETag,
                     download, cancel).ConfigureAwait(false);
                 cancel.ThrowIfCancellationRequested();
 
                 progress?.Report(new InstallProgress(InstallStage.Unpacking, 86));
-                await Task.Run(() => Unpack(zip, staged), cancel).ConfigureAwait(false);
+                await Task.Run(() => Unpack(package, staged), cancel).ConfigureAwait(false);
 
                 progress?.Report(new InstallProgress(InstallStage.Checking, 93));
                 var manifest = await Task.Run(() => CheckStaged(staged, metadata), cancel).ConfigureAwait(false);
                 WriteInstallFiles(staged, metadata, manifest);
                 cancel.ThrowIfCancellationRequested();
+
+                // macOS and Linux let a running game's folder be renamed: look once more right before the swap.
+                if (IsGameRunning())
+                    throw new LauncherException("Game is running", "Close Arcana, then update again.");
 
                 // Past this point the swap is a few renames: it is not cancelled half way, and the window won't close
                 // during it (IsSwapping). If the process dies between the renames anyway, CleanLeftovers puts it back.
@@ -435,17 +449,16 @@ namespace GameLauncher
             }
         }
 
-        private static void Unpack(string zip, string staged)
+        private void Unpack(string package, string staged)
         {
             TryDeleteDir(staged);
             try
             {
-                // ExtractToDirectory refuses entries that would land outside the target folder.
-                ZipFile.ExtractToDirectory(zip, staged);
+                _format.Unpack(package, staged);
             }
-            catch (InvalidDataException ex)
+            catch (Exception ex) when (ex is InvalidDataException || ex is FormatException)
             {
-                // A zip that passed its hash but can't be read means a bad release; a fresh download won't help.
+                // A package that passed its hash but can't be read means a bad release; a fresh download won't help.
                 throw new LauncherException("Install failed", "The game files from the server could not be unpacked: " + ex.Message, ex);
             }
             catch (IOException ex) when (Disk.IsFull(ex))
@@ -462,9 +475,9 @@ namespace GameLauncher
         // what was unpacked, so later checks still work.
         private static IReadOnlyList<ManifestEntry> CheckStaged(string staged, ClientMetadata metadata)
         {
-            if (!File.Exists(Path.Combine(staged, metadata.Executable)))
+            if (!File.Exists(Path.Combine(staged, metadata.LaunchFile.Replace('/', Path.DirectorySeparatorChar))))
                 throw new LauncherException("Install failed",
-                    $"The download did not contain {metadata.Executable}. The release layout may have changed.");
+                    $"The download did not contain {metadata.LaunchFile}. The release layout may have changed.");
 
             if (metadata.Manifest == null)
             {
@@ -595,8 +608,7 @@ namespace GameLauncher
             try
             {
                 Directory.CreateDirectory(_root);
-                if (string.Equals(Path.GetPathRoot(Path.GetFullPath(source)), Path.GetPathRoot(Path.GetFullPath(InstallDir)),
-                        StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(_volumeOf(source), _volumeOf(_root), StringComparison.OrdinalIgnoreCase))
                 {
                     Directory.Move(source, InstallDir);
                 }
@@ -644,18 +656,18 @@ namespace GameLauncher
             TryDelete(Path.Combine(_root, LegacyDownloadFileName));
         }
 
-        // Keeps the zip just installed and the newest other one (a rollback then needs no download); drops the rest,
-        // and any half-downloaded file of another build.
+        // Keeps the package just installed and the newest other one (a rollback then needs no download); drops the
+        // rest, and any half-downloaded file of another build.
         private void PruneDownloads(string currentSha)
         {
             try
             {
                 if (!Directory.Exists(_downloads)) return;
-                var zips = new DirectoryInfo(_downloads).GetFiles("*.zip")
-                    .OrderByDescending(f => string.Equals(Path.GetFileNameWithoutExtension(f.Name), currentSha, StringComparison.OrdinalIgnoreCase))
+                var packages = new DirectoryInfo(_downloads).GetFiles("*" + _format.PackageExtension)
+                    .OrderByDescending(f => f.Name.StartsWith(currentSha + ".", StringComparison.OrdinalIgnoreCase))
                     .ThenByDescending(f => f.LastWriteTimeUtc)
                     .ToList();
-                foreach (var stale in zips.Skip(ZipsKept)) TryDelete(stale.FullName);
+                foreach (var stale in packages.Skip(PackagesKept)) TryDelete(stale.FullName);
                 foreach (var part in new DirectoryInfo(_downloads).GetFiles("*.part"))
                     if (!part.Name.StartsWith(currentSha, StringComparison.OrdinalIgnoreCase))
                         TryDelete(part.FullName);

@@ -1,0 +1,10 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="GameLauncher.App"
+             Name="Arcana Launcher"
+             RequestedThemeVariant="Dark">
+    <Application.Styles>
+        <SimpleTheme/>
+        <StyleInclude Source="avares://ArcanaLauncher/LauncherStyles.axaml"/>
+    </Application.Styles>
+</Application>

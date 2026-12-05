@@ -6,7 +6,8 @@ namespace GameLauncher
     /// Which server this launcher belongs to. A client is compiled for exactly one environment, so a channel is a server
     /// to ask, a folder to install into and a name the downloaded client must carry. Players always get production;
     /// testers start the launcher with <c>--channel development</c> (or <c>--dev</c>). Hosts mirror the Arcana repo's
-    /// k8s/values.&lt;env&gt;.yaml ingress.appserver.host.
+    /// k8s/values.&lt;env&gt;.yaml ingress.appserver.host. The route under the host is the platform's
+    /// (Platform/IGameClientFormat.cs: /client, /client/linux, /client/mac).
     /// </summary>
     internal sealed class LauncherChannel
     {
@@ -21,8 +22,6 @@ namespace GameLauncher
         public string Label { get; }
         public string ServerUrl { get; }
         public string InstallDirName { get; }
-        public string MetadataUrl => ServerUrl + "/client/metadata";
-        public string DownloadUrl => ServerUrl + "/client/download";
 
         private LauncherChannel(string name, string label, string serverUrl, string installDirName)
         {
@@ -34,7 +33,7 @@ namespace GameLauncher
 
         /// <summary>
         /// The same channel against another server (a local test server). Only a non-release build honours this
-        /// (App.xaml.cs, ARCANA_LAUNCHER_SERVER_URL): a player's launcher always talks to the real host.
+        /// (LaunchOptions, ARCANA_LAUNCHER_SERVER_URL): a player's launcher always talks to the real host.
         /// </summary>
         public LauncherChannel WithServer(string serverUrl) =>
             new LauncherChannel(Name, Label + " (test server)", serverUrl.TrimEnd('/'), InstallDirName);

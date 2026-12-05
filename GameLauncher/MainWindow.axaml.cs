@@ -6,11 +6,19 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows;
-using System.Windows.Media;
-using System.Windows.Media.Animation;
-using System.Windows.Media.Imaging;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using GameLauncher.Dialogs;
+using GameLauncher.Platform;
 
 namespace GameLauncher
 {
@@ -19,20 +27,30 @@ namespace GameLauncher
     ///   Play       check the server's build; install, update or repair when needed; start the game; close
     ///   Update     the same without starting the game
     ///   Verify     hash every file against the manifest; repair what differs
-    ///   Uninstall  remove the game files (the launcher stays; Windows' Apps list removes the launcher)
+    ///   Uninstall  remove the game files (the launcher stays)
     /// On open: a release build updates itself first (LauncherSelfUpdate), then the window shows what is installed, and
-    /// polls the server every 15 s for its state and build. A copy run from outside its install offers the installer.
+    /// polls the server every 15 s for its state and build. A copy run from outside its install offers to install itself.
     /// </summary>
     public partial class MainWindow : Window
     {
         private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(15);
-        private static readonly SolidColorBrush Cream = Frozen(255, 248, 232);
-        private static readonly SolidColorBrush Green = Frozen(87, 214, 132);
-        private static readonly SolidColorBrush Red = Frozen(230, 84, 84);
-        private static readonly SolidColorBrush Grey = Frozen(123, 135, 144);
-        private static readonly SolidColorBrush Amber = Frozen(240, 190, 96);
+        private static readonly TimeSpan FadeDuration = TimeSpan.FromSeconds(2.5);
+        private static readonly IBrush Cream = new ImmutableSolidColorBrush(Color.FromRgb(255, 248, 232));
+        private static readonly IBrush Green = new ImmutableSolidColorBrush(Color.FromRgb(87, 214, 132));
+        private static readonly IBrush Red = new ImmutableSolidColorBrush(Color.FromRgb(230, 84, 84));
+        private static readonly IBrush Grey = new ImmutableSolidColorBrush(Color.FromRgb(123, 135, 144));
+        private static readonly IBrush Amber = new ImmutableSolidColorBrush(Color.FromRgb(240, 190, 96));
+        private static readonly string[] Backgrounds =
+        {
+            "avares://ArcanaLauncher/Assets/Title_Screen_0.png",
+            "avares://ArcanaLauncher/Assets/Title_Screen_1.png",
+            "avares://ArcanaLauncher/Assets/Title_Screen_2.png",
+            "avares://ArcanaLauncher/Assets/Title_Screen_3.png",
+        };
 
+        private readonly LauncherPlatform _platform;
         private readonly LaunchOptions _options;
+        private readonly InstanceLock _instance;
         // The server this window talks to and the install that goes with it. Both change together, only in
         // SwitchChannel, and only while no job runs: Live and Development never share a folder or a download.
         private LauncherChannel _channel;
@@ -42,13 +60,6 @@ namespace GameLauncher
         private readonly LauncherSelfUpdate _selfUpdate;
         private readonly DispatcherTimer _pollTimer;
         private readonly DispatcherTimer _backgroundTimer;
-        private readonly string[] _backgrounds =
-        {
-            "/Assets/Title_Screen_0.png",
-            "/Assets/Title_Screen_1.png",
-            "/Assets/Title_Screen_2.png",
-            "/Assets/Title_Screen_3.png"
-        };
         private readonly List<long> _pings = new List<long>();
 
         private ClientMetadata _served;
@@ -57,8 +68,10 @@ namespace GameLauncher
         private bool _polling;
         private bool _pollAgain;
         private bool _launcherUpdateFailed;
+        private bool _closed;
         private CancellationTokenSource _work;
         private BannerKind _banner;
+        private string _bannerFolder;
         private string _adoptedFrom;
         private bool _isBackgroundAActive = true;
         private int _backgroundIndex;
@@ -66,18 +79,20 @@ namespace GameLauncher
         private long _speedBytes;
         private double _speed;
 
-        private enum BannerKind { None, Install, OpenInstalled, Adopted }
+        private enum BannerKind { None, Install, OpenInstalled, Adopted, Move }
 
-        internal MainWindow(LaunchOptions options)
+        internal MainWindow(LauncherPlatform platform, LaunchOptions options, LauncherSettings settings, InstanceLock instance)
         {
             InitializeComponent();
+            _platform = platform;
             _options = options;
+            _instance = instance;
             _channel = options.Channel;
             _installer = InstallerFor(_channel);
-            _settings = LauncherSettings.Load(LauncherSettings.DefaultPath);
+            _settings = settings;
             App.Codes.Set(options.Resolve(LauncherChannel.Development).ServerUrl, _settings.DevelopmentCode);
             _selfUpdate = options.ReleasesUrl == null ? null
-                : new LauncherSelfUpdate(App.Http, options.ReleasesUrl, LauncherInfo.ExePath);
+                : new LauncherSelfUpdate(App.Http, options.ReleasesUrl, platform.Self, platform.Instance);
 
             ShowChannel();
             LauncherVersionText.Text = "Launcher " + LauncherInfo.Version + (LauncherInfo.IsReleaseBuild ? "" : " (local build)");
@@ -85,24 +100,24 @@ namespace GameLauncher
             _pollTimer.Tick += async (sender, args) => await PollAsync();
             _backgroundTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
             _backgroundTimer.Tick += (sender, args) => FadeToNextBackground();
-        }
+            ShowBackground(BackgroundImageA, LoadBackground(0));
+            BackgroundImageA.Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = FadeDuration } };
+            BackgroundImageB.Transitions = new Transitions { new DoubleTransition { Property = OpacityProperty, Duration = FadeDuration } };
+            CodeOverlay.AddHandler(KeyDownEvent, CodeOverlay_PreviewKeyDown, RoutingStrategies.Tunnel);
 
-        private static SolidColorBrush Frozen(byte r, byte g, byte b)
-        {
-            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-            brush.Freeze();
-            return brush;
+            Opened += Window_Opened;
+            Closing += Window_Closing;
+            Closed += (sender, e) => _closed = true;
         }
 
         private string Host => new Uri(_channel.ServerUrl).Host;
 
-        // Beside the launcher exe, not the working directory: a shortcut's "Start in" must not move the install.
-        private static ClientInstaller InstallerFor(LauncherChannel channel) =>
-            new ClientInstaller(App.Http, channel, LauncherInfo.ExeDir, LauncherInfo.DownloadsDir);
+        private ClientInstaller InstallerFor(LauncherChannel channel) =>
+            new ClientInstaller(App.Http, channel, _platform.Game, _platform.Paths.GameRoot, _platform.Paths.DownloadsDir);
 
         // ---- Live / Development -------------------------------------------------------------------------------
 
-        // The window sets the two toggles itself; their Checked events mean a switch only when the player made them.
+        // The window sets the two toggles itself; their changes mean a switch only when the player made them.
         private bool _showingChannel;
 
         private void ShowChannel()
@@ -114,8 +129,8 @@ namespace GameLauncher
                 LiveButton.IsChecked = live;
                 DevelopmentButton.IsChecked = !live;
                 var test = _options.ServerOverride != null ? " (test server)" : "";
-                LiveButton.ToolTip = "Play on the live servers (" + new Uri(LauncherChannel.Production.ServerUrl).Host + ")" + test;
-                DevelopmentButton.ToolTip = "Play on the development servers (" + new Uri(LauncherChannel.Development.ServerUrl).Host + ")" + test;
+                ToolTip.SetTip(LiveButton, "Play on the live servers (" + new Uri(LauncherChannel.Production.ServerUrl).Host + ")" + test);
+                ToolTip.SetTip(DevelopmentButton, "Play on the development servers (" + new Uri(LauncherChannel.Development.ServerUrl).Host + ")" + test);
             }
             finally
             {
@@ -123,28 +138,24 @@ namespace GameLauncher
             }
         }
 
-        // Checked and Unchecked, not Click: a keyboard, a screen reader (UI Automation's Toggle) and the mouse all
-        // land here. Clicking the selected one only unchecks it, which ShowChannel puts back.
-        private void Live_Checked(object sender, RoutedEventArgs e)
-        {
-            if (!_showingChannel) SwitchChannel(LauncherChannel.Production);
-        }
+        // IsCheckedChanged, not Click: a keyboard, a screen reader and the mouse all land here. Clicking the selected one
+        // only unchecks it, which ShowChannel puts back.
+        private void Live_IsCheckedChanged(object sender, RoutedEventArgs e) => SegmentChanged(LiveButton, LauncherChannel.Production);
 
-        private void Development_Checked(object sender, RoutedEventArgs e)
-        {
-            if (!_showingChannel) SwitchChannel(LauncherChannel.Development);
-        }
+        private void Development_IsCheckedChanged(object sender, RoutedEventArgs e) => SegmentChanged(DevelopmentButton, LauncherChannel.Development);
 
-        private void Segment_Unchecked(object sender, RoutedEventArgs e)
+        private void SegmentChanged(ToggleButton segment, LauncherChannel channel)
         {
-            if (!_showingChannel) ShowChannel();
+            if (_showingChannel) return;
+            if (segment.IsChecked == true) SwitchChannel(channel);
+            else ShowChannel();
         }
 
         /// <summary>
-        /// Moves the window to the other server: its own install folder (Arcana\ or Arcana-development\), its own
-        /// build check, and the choice saved for the next run. Downloads share one folder but are named by checksum,
-        /// so the two builds never mix. Refused while a job runs, so an install of one never finishes into the other.
-        /// A game already running keeps running: it is the other folder.
+        /// Moves the window to the other server: its own install folder (Arcana or Arcana-development), its own build
+        /// check, and the choice saved for the next run. Downloads share one folder but are named by checksum, so the two
+        /// builds never mix. Refused while a job runs, so an install of one never finishes into the other. A game already
+        /// running keeps running: it is the other folder.
         /// </summary>
         private async void SwitchChannel(LauncherChannel target)
         {
@@ -168,7 +179,7 @@ namespace GameLauncher
             _declinedCode = false;
             _pings.Clear();
             _settings.Channel = _channel.Name;
-            _settings.Save(LauncherSettings.DefaultPath);
+            _settings.Save(_platform.Paths.SettingsFile, _platform.Secrets);
             Log.Info($"Switched from {previous} to {_channel.Name} ({_channel.ServerUrl}); saved for the next run.");
 
             ShowChannel();
@@ -222,9 +233,9 @@ namespace GameLauncher
         private async Task<bool> AskForCodeAsync(ClientInstaller installer, string error = null)
         {
             RememberCode(installer.Channel, null);
-            CodeBox.Clear();
+            CodeBox.Text = "";
             ShowCodeError(error);
-            CodeOverlay.Visibility = Visibility.Visible;
+            CodeOverlay.IsVisible = true;
             try
             {
                 while (true)
@@ -235,10 +246,11 @@ namespace GameLauncher
                     _codeEntry = new TaskCompletionSource<bool>();
                     if (!await _codeEntry.Task) return false;
 
-                    var code = AccessCodes.Clean(CodeBox.Password);
+                    var typed = CodeBox.Text ?? "";
+                    var code = AccessCodes.Clean(typed);
                     if (code == null)
                     {
-                        ShowCodeError(string.IsNullOrWhiteSpace(CodeBox.Password) ? "Enter the access code." : WrongCodeText);
+                        ShowCodeError(string.IsNullOrWhiteSpace(typed) ? "Enter the access code." : WrongCodeText);
                         continue;
                     }
                     // The launcher knows the development code: a wrong one never reaches the server, so a typo is
@@ -246,7 +258,7 @@ namespace GameLauncher
                     var known = installer.Channel.Name == LauncherChannel.Development.Name;
                     if (known && !AccessCodes.IsDevelopmentCode(code))
                     {
-                        CodeBox.Clear();
+                        CodeBox.Text = "";
                         ShowCodeError(WrongCodeText);
                         continue;
                     }
@@ -261,7 +273,7 @@ namespace GameLauncher
                         case AccessAnswer.Refused:
                             Log.Warn($"The {installer.Channel.Name} server refused the access code" +
                                      (known ? " this launcher was built with: the server's code is another one." : "."));
-                            CodeBox.Clear();
+                            CodeBox.Text = "";
                             ShowCodeError(known ? "The server didn't take the code. Update Arcana Launcher." : WrongCodeText);
                             break;
                         case AccessAnswer.TooManyTries:
@@ -277,38 +289,38 @@ namespace GameLauncher
             finally
             {
                 _codeEntry = null;
-                CodeOverlay.Visibility = Visibility.Collapsed;
-                CodeBox.Clear();
+                CodeOverlay.IsVisible = false;
+                CodeBox.Text = "";
             }
         }
 
         private void ShowCodeError(string error)
         {
             CodeError.Text = error ?? "";
-            CodeError.Visibility = string.IsNullOrEmpty(error) ? Visibility.Collapsed : Visibility.Visible;
+            CodeError.IsVisible = !string.IsNullOrEmpty(error);
         }
 
-        // Sent with every /client/ request to that server from now on, and kept (encrypted) for the next run.
+        // Sent with every /client/ request to that server from now on, and kept for the next run (ISecretStore).
         private void RememberCode(LauncherChannel channel, string code)
         {
             App.Codes.Set(channel.ServerUrl, code);
             if (channel.Name != LauncherChannel.Development.Name || _settings.DevelopmentCode == code) return;
             _settings.DevelopmentCode = code;
-            _settings.Save(LauncherSettings.DefaultPath);
+            _settings.Save(_platform.Paths.SettingsFile, _platform.Secrets);
         }
 
         private void CodeUnlock_Click(object sender, RoutedEventArgs e) => _codeEntry?.TrySetResult(true);
 
         private void CodeCancel_Click(object sender, RoutedEventArgs e) => _codeEntry?.TrySetResult(false);
 
-        private void CodeOverlay_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        private void CodeOverlay_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key == System.Windows.Input.Key.Escape)
+            if (e.Key == Key.Escape)
             {
                 _codeEntry?.TrySetResult(false);
                 e.Handled = true;
             }
-            else if (e.Key == System.Windows.Input.Key.Enter && CodeBox.IsKeyboardFocused)
+            else if (e.Key == Key.Enter && CodeBox.IsFocused)
             {
                 _codeEntry?.TrySetResult(true);
                 e.Handled = true;
@@ -317,8 +329,10 @@ namespace GameLauncher
 
         // ---- Start-up -------------------------------------------------------------------------------------------
 
-        private async void Window_ContentRendered(object sender, EventArgs e)
+        private async void Window_Opened(object sender, EventArgs e)
         {
+            // The window holds the focus, not its first button: Tab moves to the buttons, as it always did.
+            Focus();
 #if DEBUG
             if (_options.Preview != null)
             {
@@ -347,9 +361,8 @@ namespace GameLauncher
         // The launcher that updated us waits for this before it exits (LauncherSelfUpdate).
         private void SignalUpdatedLauncherStarted()
         {
-            if (EventWaitHandle.TryOpenExisting(LauncherSelfUpdate.StartedEventName(_options.UpdatedFromPid), out var started))
-                using (started)
-                    started.Set();
+            if (!_platform.Instance.Signal(LauncherSelfUpdate.StartedSignal(_options.UpdatedFromPid)))
+                Log.Warn($"The launcher that updated this one (pid {_options.UpdatedFromPid}) was not waiting for it.");
             Log.Info($"Updated to launcher {LauncherInfo.Version}.");
         }
 
@@ -358,8 +371,7 @@ namespace GameLauncher
             var moved = false;
             foreach (var channel in new[] { LauncherChannel.Production, LauncherChannel.Development })
             {
-                var installer = channel.Name == _channel.Name ? _installer
-                    : new ClientInstaller(App.Http, channel, LauncherInfo.ExeDir, LauncherInfo.DownloadsDir);
+                var installer = channel.Name == _channel.Name ? _installer : InstallerFor(channel);
                 moved |= installer.Adopt(folder);
             }
             _adoptedFrom = folder;
@@ -381,15 +393,15 @@ namespace GameLauncher
             {
                 case InstallHealth.NotInstalled:
                     SetStatus(status ?? "Install required", detail ?? Host);
-                    SetPlay("Install", "DownloadButton");
+                    SetPlay("Install", "download");
                     break;
                 case InstallHealth.ExeMissing:
-                    SetStatus(status ?? "Arcana.exe is missing", detail ?? "Windows Security may have removed it. Click Repair.", Amber);
-                    SetPlay("Repair", "DownloadButton");
+                    SetStatus(status ?? _platform.Text.ExeMissingStatus, detail ?? _platform.Text.ExeMissingDetail, Amber);
+                    SetPlay("Repair", "download");
                     break;
                 case InstallHealth.Damaged:
                     SetStatus(status ?? "Game files need repair", detail ?? "Some files are missing or changed. Click Repair.", Amber);
-                    SetPlay("Repair", "DownloadButton");
+                    SetPlay("Repair", "download");
                     break;
                 default:
                     updateAvailable = _served != null && !string.Equals(_served.Build, installed.Build, StringComparison.Ordinal);
@@ -397,16 +409,16 @@ namespace GameLauncher
                         SetStatus(status ?? "Update available", detail ?? $"Arcana v{_served.Version} is out. Play updates it first.");
                     else
                         SetStatus(status ?? "Ready to play", detail ?? Host, status == null ? Green : null);
-                    SetPlay("Play", "SmallPlayButton");
+                    SetPlay("Play", "smallplay");
                     break;
             }
 
             var hasFiles = inspection.Health != InstallHealth.NotInstalled;
             PlayButton.IsEnabled = true;
             OpenFolderButton.IsEnabled = true;
-            VerifyButton.Visibility = inspection.Health == InstallHealth.Ready ? Visibility.Visible : Visibility.Collapsed;
+            VerifyButton.IsVisible = inspection.Health == InstallHealth.Ready;
             VerifyButton.IsEnabled = true;
-            UninstallButton.Visibility = hasFiles ? Visibility.Visible : Visibility.Collapsed;
+            UninstallButton.IsVisible = hasFiles;
             UninstallButton.IsEnabled = true;
             UpdateButton.Content = updateAvailable ? "Update Available" : "Update";
             UpdateButton.IsEnabled = updateAvailable;
@@ -415,7 +427,7 @@ namespace GameLauncher
             DevelopmentButton.IsEnabled = true;
         }
 
-        private void SetStatus(string status, string detail, Brush statusBrush = null)
+        private void SetStatus(string status, string detail, IBrush statusBrush = null)
         {
             StatusText.Text = status;
             StatusText.Foreground = statusBrush ?? Cream;
@@ -425,7 +437,8 @@ namespace GameLauncher
         private void SetPlay(string label, string style)
         {
             PlayButton.Content = label;
-            PlayButton.Style = (Style)FindResource(style);
+            PlayButton.Classes.Set("download", style == "download");
+            PlayButton.Classes.Set("smallplay", style == "smallplay");
         }
 
         // ---- Server poll ----------------------------------------------------------------------------------------
@@ -456,8 +469,8 @@ namespace GameLauncher
                         _pollAgain = true;
                         continue;
                     }
-                    // The server wants a code this launcher does not have (a saved Development pick on a fresh PC, a
-                    // changed code): ask for it; a player who cancels goes back to Live.
+                    // The server wants a code this launcher does not have (a saved Development pick on a fresh computer,
+                    // a changed code): ask for it; a player who cancels goes back to Live.
                     if (poll.CodeNeeded && !_busy && !_unlocking && !_declinedCode)
                     {
                         bool unlocked;
@@ -572,7 +585,7 @@ namespace GameLauncher
                               string.Equals(inspection.Client.Build, _served.Build, StringComparison.Ordinal);
                 if (!current)
                 {
-                    if (inspection.Health == InstallHealth.ExeMissing && !ConfirmRepairAfterQuarantine())
+                    if (inspection.Health == InstallHealth.ExeMissing && !await ConfirmRepairAfterQuarantineAsync())
                         return;
                     await WaitForGameToCloseAsync(cancel);
                     var verb = inspection.Health == InstallHealth.NotInstalled ? "Downloading" :
@@ -584,7 +597,7 @@ namespace GameLauncher
 
                 if (launch)
                 {
-                    StartGame();
+                    await StartGameAsync();
                     return;
                 }
                 // null: ShowIdle's own green "Ready to play".
@@ -602,20 +615,20 @@ namespace GameLauncher
                 Log.Warn($"{ex.Title}: {ex.Message}", ex.InnerException);
                 if (ex.Title.StartsWith("Can't reach", StringComparison.Ordinal)) SetServerStatus(false, null);
                 finalStatus = ex.Title;
-                ShowError(ex.Title, ex.Message);
+                await ShowErrorAsync(ex.Title, ex.Message);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 Log.Error("Install failed.", ex);
                 finalStatus = "Install failed";
-                ShowError("Install failed", "Arcana Launcher couldn't write the game files: " + ex.Message);
+                await ShowErrorAsync("Install failed", "Arcana Launcher couldn't write the game files: " + ex.Message);
             }
             finally
             {
                 if (_busy)
                 {
                     EndJob();
-                    if (IsLoaded) ShowIdle(finalStatus, finalDetail);
+                    if (!_closed) ShowIdle(finalStatus, finalDetail);
                 }
             }
         }
@@ -684,34 +697,27 @@ namespace GameLauncher
             }
         }
 
-        private bool ConfirmRepairAfterQuarantine()
+        private Task<bool> ConfirmRepairAfterQuarantineAsync()
         {
-            Log.Warn("Arcana.exe is missing from the install; asking to repair.");
-            return MessageBox.Show(this,
-                "Arcana.exe is missing from the game folder. Windows Security or another antivirus may have removed it.\n\n" +
-                "Arcana Launcher will download it again. If it disappears again, allow Arcana in your antivirus, or ask for help at " +
-                LauncherInfo.SupportUrl + ".",
-                "Repair Arcana", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK;
+            Log.Warn("The game's executable is missing from the install; asking to repair.");
+            return App.Dialogs.AskAsync(this, "Repair Arcana", _platform.Text.ExeMissingQuestion + LauncherInfo.SupportUrl + ".",
+                Question.OkCancel);
         }
 
-        private void StartGame()
+        private async Task StartGameAsync()
         {
             var installed = _installer.ReadInstalled();
             SetStatus("Starting Arcana...", "");
             try
             {
-                using (var game = Process.Start(new ProcessStartInfo(installed.ExePath)
-                {
-                    WorkingDirectory = _installer.InstallDir,
-                    UseShellExecute = true,
-                }))
+                using (var game = Process.Start(_platform.Game.StartInfo(installed.ExePath, _installer.InstallDir)))
                     Log.Info($"Started {installed.ExePath} build {installed.Build} (pid {game?.Id}).");
                 Close();
             }
             catch (Exception ex) when (ex is Win32Exception || ex is IOException || ex is InvalidOperationException)
             {
                 Log.Error("Could not start the game.", ex);
-                ShowError("Could not start Arcana", "Windows couldn't start Arcana: " + ex.Message +
+                await ShowErrorAsync("Could not start Arcana", $"{_platform.Text.OsName} couldn't start Arcana: " + ex.Message +
                     "\n\nIf your antivirus blocked it, allow Arcana and try again.");
             }
         }
@@ -755,23 +761,23 @@ namespace GameLauncher
             {
                 Log.Warn($"{ex.Title}: {ex.Message}", ex.InnerException);
                 finalStatus = ex.Title;
-                ShowError(ex.Title, ex.Message);
+                await ShowErrorAsync(ex.Title, ex.Message);
             }
             finally
             {
                 EndJob();
-                ShowIdle(finalStatus, finalDetail);
+                if (!_closed) ShowIdle(finalStatus, finalDetail);
             }
         }
 
-        private void Uninstall_Click(object sender, RoutedEventArgs e)
+        private async void Uninstall_Click(object sender, RoutedEventArgs e)
         {
             if (_busy) return;
-            var answer = MessageBox.Show(this,
-                "Remove the Arcana game files from this PC?\n\n" +
-                "Arcana Launcher stays, so you can install the game again. To remove the launcher too, use Apps in Windows Settings.",
-                "Uninstall Arcana", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
-            if (answer != MessageBoxResult.Yes) return;
+            var remove = await App.Dialogs.AskAsync(this, "Uninstall Arcana",
+                $"Remove the Arcana game files from this {_platform.Text.Computer}?\n\n" +
+                "Arcana Launcher stays, so you can install the game again. " + _platform.Text.RemoveLauncherHint,
+                Question.YesNo);
+            if (!remove || _busy) return;
 
             try
             {
@@ -781,31 +787,30 @@ namespace GameLauncher
             catch (LauncherException ex)
             {
                 Log.Warn($"{ex.Title}: {ex.Message}");
-                ShowError(ex.Title, ex.Message);
+                await ShowErrorAsync(ex.Title, ex.Message);
             }
         }
 
         private void OpenFolder_Click(object sender, RoutedEventArgs e) =>
-            OpenInExplorer(Directory.Exists(_installer.InstallDir) ? _installer.InstallDir : LauncherInfo.ExeDir);
+            OpenFolder(Directory.Exists(_installer.InstallDir) ? _installer.InstallDir : _platform.Paths.GameRoot);
 
-        private void OpenLogs_Click(object sender, RoutedEventArgs e) => OpenInExplorer(LauncherInfo.LogsDir);
+        private void OpenLogs_Click(object sender, RoutedEventArgs e) => OpenFolder(_platform.Paths.LogsDir);
 
-        private void OpenInExplorer(string folder)
+        private async void OpenFolder(string folder)
         {
             try
             {
                 Directory.CreateDirectory(folder);
-                Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true })?.Dispose();
+                Process.Start(_platform.OpenFolder(folder))?.Dispose();
             }
             catch (Exception ex) when (ex is Win32Exception || ex is IOException || ex is UnauthorizedAccessException)
             {
                 Log.Warn($"Could not open {folder}.", ex);
-                ShowError("Could not open the folder", ex.Message);
+                await ShowErrorAsync("Could not open the folder", ex.Message);
             }
         }
 
-        private void ShowError(string title, string message) =>
-            MessageBox.Show(this, message, title, MessageBoxButton.OK, MessageBoxImage.Warning);
+        private Task ShowErrorAsync(string title, string message) => App.Dialogs.WarnAsync(this, title, message);
 
         // ---- Launcher self-update -------------------------------------------------------------------------------
 
@@ -840,100 +845,72 @@ namespace GameLauncher
             finally
             {
                 if (_busy) EndJob();
-                if (IsLoaded) ShowIdle();
+                if (!_closed) ShowIdle();
             }
         }
 
         /// <summary>
-        /// Swaps the new exe in, starts it, and waits for it to say its window is up. If it doesn't, the old exe goes back
-        /// and this launcher carries on, so a broken release can't leave players without a launcher.
+        /// Swaps the new launcher in, starts it, and waits for it to say its window is up. If it doesn't, the old one goes
+        /// back and this launcher carries on, so a broken release can't leave players without a launcher.
         /// </summary>
         private async Task<bool> RestartIntoAsync(string staged, LauncherRelease release)
         {
-            var exe = LauncherInfo.ExePath;
-            LauncherSelfUpdate.Swap(exe, staged);
-            var app = (App)Application.Current;
-            using (var started = new EventWaitHandle(false, EventResetMode.ManualReset,
-                       LauncherSelfUpdate.StartedEventName(Environment.ProcessId)))
+            SetStatus("Updating Arcana Launcher", "Starting the new version...");
+            var up = await _selfUpdate.RestartIntoAsync(staged, release.Version, _channel.Arguments(),
+                _instance.Release, () => _instance.Acquire(TimeSpan.FromSeconds(5)));
+            if (up)
             {
-                app.ReleaseInstance();
-                Process process = null;
-                try
-                {
-                    var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = LauncherInfo.ExeDir };
-                    foreach (var argument in _channel.Arguments()) start.ArgumentList.Add(argument);
-                    start.ArgumentList.Add("--updated-from-pid");
-                    start.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                    process = Process.Start(start);
-                    SetStatus("Updating Arcana Launcher", "Starting the new version...");
-                    Log.Info($"Started launcher {release.Version} (pid {process?.Id}); waiting for its window.");
-
-                    var signalled = Task.Run(() => started.WaitOne(LauncherSelfUpdate.StartTimeout));
-                    var exited = process?.WaitForExitAsync() ?? Task.CompletedTask;
-                    await Task.WhenAny(signalled, exited);
-                    if (signalled.IsCompleted && signalled.Result)
-                    {
-                        Log.Info("The new launcher is up; closing this one.");
-                        Close();
-                        return true;
-                    }
-
-                    Log.Error(process != null && process.HasExited
-                        ? $"The new launcher exited with code {process.ExitCode} before opening its window."
-                        : "The new launcher did not open its window in time.");
-                    if (process != null && !process.HasExited)
-                    {
-                        process.Kill();
-                        process.WaitForExit(10000);
-                    }
-                }
-                catch (Exception ex) when (ex is Win32Exception || ex is IOException || ex is InvalidOperationException)
-                {
-                    Log.Error("Could not start the new launcher.", ex);
-                }
-                finally
-                {
-                    process?.Dispose();
-                }
-
-                LauncherSelfUpdate.Revert(exe);
-                app.AcquireInstance(TimeSpan.FromSeconds(5));
-                _launcherUpdateFailed = true;
-                ShowError("Launcher update failed",
-                    "Arcana Launcher couldn't start its new version, so it kept the one you have. You can still play.\n\n" +
-                    "The details are in the launcher log (Open logs).");
-                return false;
+                Close();
+                return true;
             }
+            _launcherUpdateFailed = true;
+            await ShowErrorAsync("Launcher update failed",
+                "Arcana Launcher couldn't start its new version, so it kept the one you have. You can still play.\n\n" +
+                "The details are in the launcher log (Open logs).");
+            return false;
         }
 
         // ---- Install banner -------------------------------------------------------------------------------------
 
         private void RefreshBanner()
         {
-            if (_adoptedFrom != null && LauncherInfo.RunsFromInstall())
+            var install = _platform.Install;
+            if (_adoptedFrom != null && install.RunsFromInstall())
             {
                 ShowBanner(BannerKind.Adopted, "Arcana Launcher is installed",
-                    "It runs from its own folder now. You can delete the old copy.", "Show Old Copy");
+                    "It runs from its own folder now. You can delete the old copy.", "Show Old Copy", _adoptedFrom);
                 return;
             }
-            if (_options.ReleasesUrl == null || LauncherInfo.RunsFromInstall())
+            if (_options.ReleasesUrl == null)
             {
-                ShowBanner(BannerKind.None, null, null, null);
+                ShowBanner(BannerKind.None, null, null, null, null);
                 return;
             }
-            var installed = LauncherInfo.InstalledLocation();
-            if (installed != null && File.Exists(Path.Combine(installed, LauncherInfo.ExeName)))
-                ShowBanner(BannerKind.OpenInstalled, "Arcana Launcher is installed on this PC",
-                    "This is another copy. Use the one in the Start menu.", "Open Installed");
+            var hint = install.MoveHint();
+            if (hint != null)
+            {
+                ShowBanner(BannerKind.Move, hint.Title, hint.Text, hint.Button, hint.FolderToShow);
+                return;
+            }
+            if (install.RunsFromInstall())
+            {
+                ShowBanner(BannerKind.None, null, null, null, null);
+                return;
+            }
+            if (install.InstalledExecutable() != null)
+                ShowBanner(BannerKind.OpenInstalled, $"Arcana Launcher is installed on this {_platform.Text.Computer}",
+                    _platform.Text.InstalledCopyHint, "Open Installed", null);
+            else if (install.CanInstallItself)
+                ShowBanner(BannerKind.Install, "Install Arcana Launcher", _platform.Text.InstallOffer, "Install", null);
             else
-                ShowBanner(BannerKind.Install, "Install Arcana Launcher",
-                    "Its own folder and a Start menu shortcut. Your game comes along.", "Install");
+                ShowBanner(BannerKind.None, null, null, null, null);
         }
 
-        private void ShowBanner(BannerKind kind, string title, string text, string button)
+        private void ShowBanner(BannerKind kind, string title, string text, string button, string folder)
         {
             _banner = kind;
-            Banner.Visibility = kind == BannerKind.None ? Visibility.Collapsed : Visibility.Visible;
+            _bannerFolder = folder;
+            Banner.IsVisible = kind != BannerKind.None;
             BannerTitle.Text = title ?? "";
             BannerText.Text = text ?? "";
             BannerButton.Content = button ?? "";
@@ -944,11 +921,16 @@ namespace GameLauncher
             switch (_banner)
             {
                 case BannerKind.Adopted:
-                    OpenInExplorer(_adoptedFrom);
-                    ShowBanner(BannerKind.None, null, null, null);
+                    OpenFolder(_bannerFolder);
+                    ShowBanner(BannerKind.None, null, null, null, null);
+                    break;
+                case BannerKind.Move:
+                    OpenFolder(_bannerFolder);
                     break;
                 case BannerKind.OpenInstalled:
-                    StartOtherLauncher(Path.Combine(LauncherInfo.InstalledLocation(), LauncherInfo.ExeName), null);
+                    var installed = _platform.Install.InstalledExecutable();
+                    if (installed != null)
+                        await StartOtherLauncherAsync(new StartRequest(installed, _channel.Arguments()));
                     break;
                 case BannerKind.Install:
                     await InstallLauncherAsync();
@@ -956,79 +938,60 @@ namespace GameLauncher
             }
         }
 
-        /// <summary>Downloads the installer, runs it quietly with this folder to adopt, and closes.</summary>
+        /// <summary>Installs the launcher (the platform's way), starts the installed one or the installer, and closes.</summary>
         private async Task InstallLauncherAsync()
         {
             if (_busy || _selfUpdate == null) return;
             BeginJob(cancellable: false);
             try
             {
-                SetStatus("Downloading the installer", "");
-                var release = await _selfUpdate.FetchLatestAsync(CancellationToken.None);
-                if (release == null || !release.HasSetup)
-                {
-                    ShowError("Installer not available", "The installer isn't published yet. Try again later; this copy still plays.");
-                    return;
-                }
-                var setup = await _selfUpdate.DownloadSetupAsync(release, LauncherInfo.DownloadsDir,
-                    new Progress<DownloadProgress>(p => UpdateProgress.Value = 100 * p.Fraction), CancellationToken.None);
-                var folder = Path.TrimEndingDirectorySeparator(LauncherInfo.ExeDir);
-                Log.Info($"Running {setup} to install the launcher and adopt {folder}.");
-                StartOtherLauncher(setup, new[] { "/SILENT", "/NORESTART", "/ADOPT=" + folder });
+                SetStatus("Installing Arcana Launcher", "");
+                var start = await _platform.Install.InstallAsync(_selfUpdate, _channel.Arguments(),
+                    new Progress<double>(percent => UpdateProgress.Value = percent), CancellationToken.None);
+                await StartOtherLauncherAsync(start);
             }
             catch (LauncherException ex)
             {
-                Log.Warn($"Installer download failed: {ex.Message}", ex.InnerException);
-                ShowError(ex.Title, ex.Message);
+                Log.Warn($"Installing the launcher failed: {ex.Message}", ex.InnerException);
+                await ShowErrorAsync(ex.Title, ex.Message);
             }
             finally
             {
                 if (_busy) EndJob();
-                if (IsLoaded) ShowIdle();
+                if (!_closed) ShowIdle();
             }
         }
 
-        /// <summary>Starts another launcher or the installer after letting go of the mutex, then closes this one.</summary>
-        private void StartOtherLauncher(string exe, string[] arguments)
+        /// <summary>Starts another launcher or the installer after letting go of the one-launcher lock, then closes this one.</summary>
+        private async Task StartOtherLauncherAsync(StartRequest request)
         {
-            var app = (App)Application.Current;
-            app.ReleaseInstance();
+            _instance.Release();
             try
             {
-                var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) };
-                foreach (var argument in arguments ?? _channel.Arguments()) start.ArgumentList.Add(argument);
+                var start = new ProcessStartInfo(request.Executable)
+                {
+                    UseShellExecute = false,
+                    WorkingDirectory = Path.GetDirectoryName(request.Executable),
+                };
+                foreach (var argument in request.Arguments) start.ArgumentList.Add(argument);
                 Process.Start(start)?.Dispose();
+                Log.Info($"Started {request.Executable}; closing this launcher.");
                 Close();
             }
             catch (Exception ex) when (ex is Win32Exception || ex is IOException || ex is InvalidOperationException)
             {
-                Log.Error($"Could not start {exe}.", ex);
-                app.AcquireInstance(TimeSpan.FromSeconds(5));
-                ShowError("Could not start it", ex.Message);
+                Log.Error($"Could not start {request.Executable}.", ex);
+                _instance.Acquire(TimeSpan.FromSeconds(5));
+                await ShowErrorAsync("Could not start it", ex.Message);
             }
         }
 
         // ---- Window ---------------------------------------------------------------------------------------------
 
-        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
-        private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
-
-        /// <summary>
-        /// A dark title bar to match the dark window (DWMWA_USE_IMMERSIVE_DARK_MODE: 20 on Windows 10 2004 and later,
-        /// 19 before). Windows still paints the accent colour instead when the player chose "accent colour on title bars".
-        /// </summary>
-        protected override void OnSourceInitialized(EventArgs e)
-        {
-            base.OnSourceInitialized(e);
-            var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-            var on = 1;
-            if (DwmSetWindowAttribute(handle, 20, ref on, sizeof(int)) != 0)
-                DwmSetWindowAttribute(handle, 19, ref on, sizeof(int));
-        }
-
         /// <summary>A second launcher start lands here: show this window instead.</summary>
         internal void BringToFront()
         {
+            if (_closed) return;
             if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
             Show();
             Activate();
@@ -1037,7 +1000,7 @@ namespace GameLauncher
             Focus();
         }
 
-        private void Window_Closing(object sender, CancelEventArgs e)
+        private void Window_Closing(object sender, WindowClosingEventArgs e)
         {
             // The swap is a few renames; closing in the middle could leave the game folder half moved.
             if (_installer.IsSwapping)
@@ -1052,23 +1015,38 @@ namespace GameLauncher
 
         private void FadeToNextBackground()
         {
-            _backgroundIndex = (_backgroundIndex + 1) % _backgrounds.Length;
+            _backgroundIndex = (_backgroundIndex + 1) % Backgrounds.Length;
             var active = _isBackgroundAActive ? BackgroundImageA : BackgroundImageB;
             var incoming = _isBackgroundAActive ? BackgroundImageB : BackgroundImageA;
-            incoming.Source = new BitmapImage(new Uri(_backgrounds[_backgroundIndex], UriKind.Relative));
-            incoming.Opacity = 0;
+            // The incoming image has been invisible since the last fade: its old picture can go.
+            var previous = incoming.Source as Bitmap;
+            ShowBackground(incoming, LoadBackground(_backgroundIndex));
+            previous?.Dispose();
+            incoming.Opacity = 1;
+            active.Opacity = 0;
+            _isBackgroundAActive = !_isBackgroundAActive;
+        }
 
-            var fadeDuration = TimeSpan.FromSeconds(2.5);
-            var fadeIn = new DoubleAnimation(0, 1, fadeDuration);
-            var fadeOut = new DoubleAnimation(1, 0, fadeDuration);
-            fadeIn.Completed += (_, _) =>
-            {
-                active.Opacity = 0;
-                incoming.Opacity = 1;
-                _isBackgroundAActive = !_isBackgroundAActive;
-            };
-            incoming.BeginAnimation(OpacityProperty, fadeIn);
-            active.BeginAnimation(OpacityProperty, fadeOut);
+        private static Bitmap LoadBackground(int index)
+        {
+            using (var stream = AssetLoader.Open(new Uri(Backgrounds[index])))
+                return new Bitmap(stream);
+        }
+
+        /// <summary>
+        /// Fills the window with <paramref name="picture"/>, centred and cropped (WPF's UniformToFill), at the whole-pixel
+        /// size and offset WPF's layout rounding gave it. The pixel art then samples the same source pixels as the WPF
+        /// launcher did (measured: 0 differing pixels on Title_Screen_0), not columns shifted by a fraction.
+        /// </summary>
+        private void ShowBackground(Image image, Bitmap picture)
+        {
+            var scale = Math.Max(Root.Width / picture.Size.Width, Root.Height / picture.Size.Height);
+            var width = Math.Round(picture.Size.Width * scale);
+            var height = Math.Round(picture.Size.Height * scale);
+            image.Width = width;
+            image.Height = height;
+            image.Margin = new Thickness(Math.Round((Root.Width - width) / 2), Math.Round((Root.Height - height) / 2), 0, 0);
+            image.Source = picture;
         }
 
 #if DEBUG
@@ -1076,6 +1054,7 @@ namespace GameLauncher
 
         private void Preview(string state)
         {
+
             VersionText.Text = "Arcana v9.1.3 (b46063466648)";
             SetServerStatus(true, 41);
             switch (state)
@@ -1083,82 +1062,94 @@ namespace GameLauncher
                 case "install":
                     VersionText.Text = "Arcana (not installed)";
                     SetStatus("Install required", "app.tidansrealm.com");
-                    SetPlay("Install", "DownloadButton");
-                    VerifyButton.Visibility = UninstallButton.Visibility = Visibility.Collapsed;
+                    SetPlay("Install", "download");
+                    VerifyButton.IsVisible = UninstallButton.IsVisible = false;
                     UpdateButton.IsEnabled = false;
                     break;
                 case "ready":
                     SetStatus("Ready to play", "app.tidansrealm.com", Green);
                     UpdateProgress.Value = 100;
-                    SetPlay("Play", "SmallPlayButton");
+                    SetPlay("Play", "smallplay");
                     UpdateButton.IsEnabled = false;
                     break;
                 case "update":
                     SetStatus("Update available", "Arcana v9.1.4 is out. Play updates it first.");
                     UpdateProgress.Value = 100;
-                    SetPlay("Play", "SmallPlayButton");
+                    SetPlay("Play", "smallplay");
                     UpdateButton.Content = "Update Available";
                     break;
                 case "downloading":
                     BeginJob(true);
                     SetStatus("Updating Arcana", "9.4 of 17.6 MB, 3.2 MB/s");
                     UpdateProgress.Value = 45;
-                    SetPlay("Play", "SmallPlayButton");
+                    SetPlay("Play", "smallplay");
                     break;
                 case "retrying":
                     BeginJob(true);
                     SetStatus("Updating Arcana", "Server busy. Trying again in 5 s.");
                     UpdateProgress.Value = 30;
-                    SetPlay("Play", "SmallPlayButton");
+                    SetPlay("Play", "smallplay");
                     break;
                 case "waiting":
                     BeginJob(true);
                     SetStatus("Waiting for Arcana to close", "The update starts when you close the game.");
-                    SetPlay("Play", "SmallPlayButton");
+                    SetPlay("Play", "smallplay");
                     break;
                 case "missing":
-                    SetStatus("Arcana.exe is missing", "Windows Security may have removed it. Click Repair.", Amber);
-                    SetPlay("Repair", "DownloadButton");
-                    VerifyButton.Visibility = Visibility.Collapsed;
+                    SetStatus(_platform.Text.ExeMissingStatus, _platform.Text.ExeMissingDetail, Amber);
+                    SetPlay("Repair", "download");
+                    VerifyButton.IsVisible = false;
                     UpdateButton.IsEnabled = false;
                     break;
                 case "launcher-update":
                     BeginJob(false);
                     SetStatus("Updating Arcana Launcher", "31.2 of 63.4 MB, 6.0 MB/s");
                     UpdateProgress.Value = 49;
-                    SetPlay("Play", "SmallPlayButton");
+                    SetPlay("Play", "smallplay");
                     break;
                 case "banner-install":
                     SetStatus("Ready to play", "app.tidansrealm.com", Green);
                     UpdateProgress.Value = 100;
-                    SetPlay("Play", "SmallPlayButton");
+                    SetPlay("Play", "smallplay");
                     UpdateButton.IsEnabled = false;
-                    ShowBanner(BannerKind.Install, "Install Arcana Launcher",
-                        "Its own folder and a Start menu shortcut. Your game comes along.", "Install");
+                    ShowBanner(BannerKind.Install, "Install Arcana Launcher", _platform.Text.InstallOffer, "Install", null);
                     break;
                 case "banner-adopted":
                     SetStatus("Ready to play", "app.tidansrealm.com", Green);
                     UpdateProgress.Value = 100;
-                    SetPlay("Play", "SmallPlayButton");
+                    SetPlay("Play", "smallplay");
                     UpdateButton.IsEnabled = false;
                     ShowBanner(BannerKind.Adopted, "Arcana Launcher is installed",
-                        "It runs from its own folder now. You can delete the old copy.", "Show Old Copy");
+                        "It runs from its own folder now. You can delete the old copy.", "Show Old Copy", null);
+                    break;
+                case "banner-move":
+                    SetStatus("Ready to play", "app.tidansrealm.com", Green);
+                    UpdateProgress.Value = 100;
+                    SetPlay("Play", "smallplay");
+                    UpdateButton.IsEnabled = false;
+                    ShowBanner(BannerKind.Move, "Move Arcana Launcher to Applications",
+                        "It can't update itself from here. Drag it into Applications, then open it from there.",
+                        "Open Applications", null);
                     break;
                 case "code":
                 case "code-wrong":
                     SetStatus("Ready to play", "app.tidansrealm.com", Green);
                     UpdateProgress.Value = 100;
-                    SetPlay("Play", "SmallPlayButton");
+                    SetPlay("Play", "smallplay");
                     UpdateButton.IsEnabled = false;
                     ShowCodeError(state == "code-wrong" ? WrongCodeText : null);
-                    CodeOverlay.Visibility = Visibility.Visible;
-                    if (state == "code-wrong") CodeBox.Password = "example";
+                    CodeOverlay.IsVisible = true;
+                    if (state == "code-wrong")
+                    {
+                        CodeBox.Text = "example";
+                        CodeBox.CaretIndex = 0;
+                    }
                     CodeBox.Focus();
                     break;
                 case "verified":
                     SetStatus("All files are OK", "Every game file matches the release.");
                     UpdateProgress.Value = 100;
-                    SetPlay("Play", "SmallPlayButton");
+                    SetPlay("Play", "smallplay");
                     UpdateButton.IsEnabled = false;
                     break;
             }

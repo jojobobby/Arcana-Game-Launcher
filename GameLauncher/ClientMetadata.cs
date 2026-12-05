@@ -3,9 +3,24 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using GameLauncher.Platform;
 
 namespace GameLauncher
 {
+    /// <summary>
+    /// File names the launcher accepts from the network, judged the same way on every platform: the characters Windows
+    /// refuses are refused everywhere, so a package is valid or not regardless of where it is installed.
+    /// </summary>
+    internal static class GameFileNames
+    {
+        private static readonly char[] Invalid = { '"', '<', '>', '|', ':', '*', '?', '\\', '/' };
+
+        /// <summary>A name without a folder: no separator, no "." or "..", no character Windows refuses, no edge spaces or trailing dot.</summary>
+        public static bool IsPlainName(string name) =>
+            !string.IsNullOrEmpty(name) && name != "." && name != ".." && name.Trim() == name &&
+            !name.EndsWith(".", StringComparison.Ordinal) && name.IndexOfAny(Invalid) < 0 && name.All(c => c >= 0x20);
+    }
+
     /// <summary>One file an install must hold: its path inside the install folder ('/' separated), size and SHA-256.</summary>
     internal sealed class ManifestEntry
     {
@@ -31,14 +46,7 @@ namespace GameLauncher
         {
             if (string.IsNullOrWhiteSpace(path)) return null;
             var segments = path.Replace('\\', '/').Split('/');
-            foreach (var segment in segments)
-            {
-                if (segment.Length == 0 || segment == "." || segment == ".." || segment.Trim() != segment ||
-                    segment.EndsWith(".", StringComparison.Ordinal) ||
-                    segment.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
-                    return null;
-            }
-            return string.Join("/", segments);
+            return segments.All(GameFileNames.IsPlainName) ? string.Join("/", segments) : null;
         }
     }
 
@@ -49,7 +57,7 @@ namespace GameLauncher
     /// </summary>
     internal sealed class ClientMetadata
     {
-        /// <summary>The same cap as the server's (ClientReleaseStore.MaxZipBytes in the Arcana repo).</summary>
+        /// <summary>The same cap as the server's (ClientReleaseStore.MaxZipBytes in the Arcana repo), for every package format.</summary>
         public const long MaxZipBytes = 64L * 1024 * 1024;
         public const long MaxUnpackedBytes = 1024L * 1024 * 1024;
         public const int MaxManifestEntries = 10000;
@@ -59,7 +67,10 @@ namespace GameLauncher
         public string Version { get; private set; }
         public string Sha256 { get; private set; }
         public long FileSize { get; private set; }
+        /// <summary>What the server names to run: "Arcana.exe", "Arcana" or "Arcana.app".</summary>
         public string Executable { get; private set; }
+        /// <summary>The file that runs, relative to the install folder, '/' separated (Arcana.app/Contents/MacOS/Arcana on macOS).</summary>
+        public string LaunchFile { get; private set; }
         /// <summary>Every file of the install, or null for a server from before the manifest.</summary>
         public IReadOnlyList<ManifestEntry> Manifest { get; private set; }
         /// <summary>Bytes the install takes on disk; an estimate from the zip size when the server does not say.</summary>
@@ -67,7 +78,7 @@ namespace GameLauncher
         /// <summary>The ETag the server sends with the zip: an If-Range that resumes only the same bytes.</summary>
         public string DownloadETag => "\"" + Sha256 + "\"";
 
-        public static ClientMetadata Parse(string json, LauncherChannel channel)
+        public static ClientMetadata Parse(string json, LauncherChannel channel, IGameClientFormat format)
         {
             var trimmed = json?.TrimStart() ?? "";
             if (!trimmed.StartsWith("{"))
@@ -96,13 +107,12 @@ namespace GameLauncher
                         throw Invalid("The server's version info has no valid SHA-256.", trimmed);
                     if (metadata.FileSize <= 0 || metadata.FileSize > MaxZipBytes)
                         throw Invalid("The server's version info has an impossible download size.", trimmed);
-                    // The launcher starts <install folder>/<executable>; it must not be able to point anywhere else.
-                    if (metadata.Executable != Path.GetFileName(metadata.Executable) ||
-                        metadata.Executable.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-                        !metadata.Executable.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    // The launcher starts a file inside the install folder; the name must not be able to point anywhere else.
+                    if (!format.IsAcceptableExecutable(metadata.Executable))
                         throw Invalid("The server's version info names an executable the launcher will not run.", trimmed);
+                    metadata.LaunchFile = format.LaunchFile(metadata.Executable);
 
-                    metadata.Manifest = ReadManifest(root, metadata.Executable, trimmed);
+                    metadata.Manifest = ReadManifest(root, metadata.LaunchFile, trimmed);
                     var unpacked = root.TryGetProperty("unpacked_size", out var u) && u.TryGetInt64(out var ub) ? ub : 0;
                     if (unpacked < 0 || unpacked > MaxUnpackedBytes)
                         throw Invalid("The server's version info has an impossible install size.", trimmed);
@@ -120,7 +130,7 @@ namespace GameLauncher
             }
         }
 
-        private static IReadOnlyList<ManifestEntry> ReadManifest(JsonElement root, string executable, string raw)
+        private static IReadOnlyList<ManifestEntry> ReadManifest(JsonElement root, string launchFile, string raw)
         {
             if (!root.TryGetProperty("manifest", out var manifest) || manifest.ValueKind == JsonValueKind.Null)
                 return null;
@@ -140,8 +150,8 @@ namespace GameLauncher
                     throw Invalid("The server's version info lists a file the launcher will not install.", raw);
                 entries.Add(new ManifestEntry(path, size, sha));
             }
-            if (!seen.Contains(executable))
-                throw Invalid($"The server's file list has no {executable}.", raw);
+            if (!seen.Contains(launchFile))
+                throw Invalid($"The server's file list has no {launchFile}.", raw);
             return entries;
         }
 

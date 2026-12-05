@@ -1,0 +1,185 @@
+<!-- The launcher's controls, one class per WPF style it had (Button.secondary was SecondaryButton, and so on). The
+     templates ignore Padding, as the WPF ones did, so a button is MinWidth wide unless its label needs more. A dimmed
+     border dims its label with it as one layer, the way WPF applies Opacity (MainWindow sets
+     RequiresFullOpacityHandling). -->
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:GameLauncher.Controls">
+
+    <!-- The small buttons: Open Folder, Verify Files, Uninstall, Install, Play, the banner's and the code panel's. -->
+    <Style Selector="Button.secondary, Button.danger, Button.download, Button.smallplay, Button.update">
+        <Setter Property="Height" Value="34"/>
+        <Setter Property="MinWidth" Value="116"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="Root"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="5">
+                    <controls:RoundedTextBlock Text="{TemplateBinding Content}"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"/>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <!-- The Simple theme dims a whole disabled button; these dim only their border (below), as the WPF ones did. -->
+    <Style Selector="Button.secondary:disabled, Button.danger:disabled, Button.download:disabled, Button.smallplay:disabled, Button.update:disabled">
+        <Setter Property="Cursor" Value="Arrow"/>
+        <Setter Property="Opacity" Value="1"/>
+    </Style>
+
+    <Style Selector="Button.secondary">
+        <Setter Property="Foreground" Value="#e7faff"/>
+        <Setter Property="Background" Value="#263746"/>
+        <Setter Property="BorderBrush" Value="#5d7c8d"/>
+    </Style>
+    <Style Selector="Button.secondary:pointerover /template/ Border#Root">
+        <Setter Property="Background" Value="#314b5c"/>
+    </Style>
+    <Style Selector="Button.secondary:pressed /template/ Border#Root">
+        <Setter Property="Background" Value="#1a2834"/>
+    </Style>
+
+    <Style Selector="Button.danger">
+        <Setter Property="Foreground" Value="#fff4f4"/>
+        <Setter Property="Background" Value="#8e2f35"/>
+        <Setter Property="BorderBrush" Value="#e88989"/>
+    </Style>
+    <Style Selector="Button.danger:pointerover /template/ Border#Root">
+        <Setter Property="Background" Value="#af3d43"/>
+    </Style>
+    <Style Selector="Button.danger:pressed /template/ Border#Root">
+        <Setter Property="Background" Value="#692129"/>
+    </Style>
+
+    <Style Selector="Button.download, Button.update">
+        <Setter Property="Foreground" Value="#eef8ff"/>
+        <Setter Property="Background" Value="#2f68b7"/>
+        <Setter Property="BorderBrush" Value="#9fd1ff"/>
+    </Style>
+    <Style Selector="Button.download:pointerover /template/ Border#Root, Button.update:pointerover /template/ Border#Root">
+        <Setter Property="Background" Value="#3b7fd5"/>
+    </Style>
+    <Style Selector="Button.download:pressed /template/ Border#Root, Button.update:pressed /template/ Border#Root">
+        <Setter Property="Background" Value="#244f8e"/>
+    </Style>
+
+    <Style Selector="Button.smallplay">
+        <Setter Property="Foreground" Value="#f4fff3"/>
+        <Setter Property="Background" Value="#2f8f52"/>
+        <Setter Property="BorderBrush" Value="#9be68f"/>
+    </Style>
+    <Style Selector="Button.smallplay:pointerover /template/ Border#Root">
+        <Setter Property="Background" Value="#3da964"/>
+    </Style>
+    <Style Selector="Button.smallplay:pressed /template/ Border#Root">
+        <Setter Property="Background" Value="#236d3e"/>
+    </Style>
+
+    <!-- The Update button dims less when disabled than the others (it was based on the big Play button). -->
+    <Style Selector="Button.secondary:disabled /template/ Border#Root, Button.danger:disabled /template/ Border#Root, Button.download:disabled /template/ Border#Root, Button.smallplay:disabled /template/ Border#Root">
+        <Setter Property="Opacity" Value="0.55"/>
+    </Style>
+    <Style Selector="Button.update:disabled /template/ Border#Root">
+        <Setter Property="Opacity" Value="0.65"/>
+    </Style>
+
+    <!-- Open logs: a link in the light blue (its TextBlock underlines it), keyboard-focusable like the WPF Hyperlink it replaces. -->
+    <Style Selector="Button.link">
+        <Setter Property="Foreground" Value="#9fd1ff"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <ContentPresenter Name="Content"
+                                  Content="{TemplateBinding Content}"
+                                  Background="{TemplateBinding Background}"/>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <!-- The Live / Development switch: the secondary look, the selected one in the download blue. -->
+    <Style Selector="ToggleButton.segment">
+        <Setter Property="Height" Value="26"/>
+        <Setter Property="MinWidth" Value="104"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="#b9d7df"/>
+        <Setter Property="Background" Value="#d9132029"/>
+        <Setter Property="BorderBrush" Value="#4f6b7a"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Name="Root"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="5">
+                    <controls:RoundedTextBlock Text="{TemplateBinding Content}"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"/>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="ToggleButton.segment:pointerover /template/ Border#Root">
+        <Setter Property="Background" Value="#314b5c"/>
+    </Style>
+    <Style Selector="ToggleButton.segment:checked /template/ Border#Root">
+        <Setter Property="Background" Value="#2f68b7"/>
+        <Setter Property="BorderBrush" Value="#9fd1ff"/>
+    </Style>
+    <Style Selector="ToggleButton.segment:checked">
+        <Setter Property="Foreground" Value="#eef8ff"/>
+        <Setter Property="Cursor" Value="Arrow"/>
+    </Style>
+    <Style Selector="ToggleButton.segment:disabled /template/ Border#Root">
+        <Setter Property="Opacity" Value="0.55"/>
+    </Style>
+    <Style Selector="ToggleButton.segment:disabled">
+        <Setter Property="Cursor" Value="Arrow"/>
+        <Setter Property="Opacity" Value="1"/>
+    </Style>
+
+    <!-- The progress bar: a flat track and fill. -->
+    <Style Selector="ProgressBar.launcher">
+        <Setter Property="MinHeight" Value="0"/>
+        <Setter Property="MinWidth" Value="0"/>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}">
+                    <Border Name="PART_Indicator"
+                            Background="{TemplateBinding Foreground}"
+                            HorizontalAlignment="Left"/>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+
+    <!-- The access code box (a WPF PasswordBox before): its border lights up on hover, more when focused. -->
+    <Style Selector="TextBox.code /template/ Border#border">
+        <Setter Property="CornerRadius" Value="0"/>
+    </Style>
+    <Style Selector="TextBox.code:pointerover /template/ Border#border">
+        <Setter Property="BorderBrush" Value="#7eb4ea"/>
+    </Style>
+    <Style Selector="TextBox.code:focus /template/ Border#border">
+        <Setter Property="BorderBrush" Value="#569de5"/>
+    </Style>
+    <!-- Dimmed as one layer, like WPF. -->
+    <Style Selector="TextBox.code:disabled">
+        <Setter Property="Opacity" Value="0.56"/>
+    </Style>
+    <Style Selector="TextBox.code:disabled /template/ Border#border">
+        <Setter Property="Opacity" Value="1"/>
+    </Style>
+</Styles>

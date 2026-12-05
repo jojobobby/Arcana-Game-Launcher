@@ -25,8 +25,7 @@ namespace GameLauncher
     /// The access codes of the servers that ask for one (the development server), and the handler that sends them. A
     /// code goes only to the /client/ routes of the server it was entered for (Arcana repo: ClientReleaseStore.cs,
     /// header X-Arcana-Access-Code): never to the live server, GitHub or anywhere a redirect points. The server checks
-    /// it; the launcher remembers it, encrypted for this Windows user (DPAPI), so a copied settings.json opens
-    /// nothing on another PC or account.
+    /// it; the launcher remembers it in settings.json the way the platform keeps a secret (Platform/ISecretStore.cs).
     /// The launcher also knows the development code itself (the user, 2026-11-15: "hard code the code into the
     /// launcher"), as a SHA-256 so the word is not in this public repo or readable in the exe: a typed code that is
     /// not it is refused here, without asking the server. The server's Secret must hold the same code.
@@ -37,8 +36,6 @@ namespace GameLauncher
         public const int MaxLength = 128;
         /// <summary>SHA-256 (lower hex, UTF-8) of the development access code.</summary>
         public const string DevelopmentCodeHash = "2171952a109fc3a326b4878f23fa16f5b01e3f61699809c4f145fd17e864d8a1";
-
-        private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("TidanGames.ArcanaLauncher.AccessCode");
 
         private readonly object _gate = new object();
         private readonly Dictionary<string, string> _codes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -104,37 +101,6 @@ namespace GameLauncher
                 if (code != null) request.Headers.TryAddWithoutValidation(Header, code);
             }
             return base.SendAsync(request, cancel);
-        }
-
-        /// <summary>The code as settings.json keeps it: encrypted for this Windows user. Null for no code.</summary>
-        public static string Protect(string code)
-        {
-            code = Clean(code);
-            if (code == null) return null;
-            try
-            {
-                return Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(code), Entropy, DataProtectionScope.CurrentUser));
-            }
-            catch (CryptographicException ex)
-            {
-                // Not fatal: the code still works for this run and is asked for again next time.
-                Log.Warn("Could not encrypt the access code; it will not be remembered.", ex);
-                return null;
-            }
-        }
-
-        /// <summary>The code behind a settings.json value, or null when it is missing, damaged or another user's.</summary>
-        public static string Unprotect(string stored)
-        {
-            if (string.IsNullOrWhiteSpace(stored)) return null;
-            try
-            {
-                return Clean(Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(stored), Entropy, DataProtectionScope.CurrentUser)));
-            }
-            catch (Exception ex) when (ex is CryptographicException || ex is FormatException)
-            {
-                return null;
-            }
         }
     }
 }

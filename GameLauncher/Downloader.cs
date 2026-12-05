@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using GameLauncher.Platform;
 
 namespace GameLauncher
 {
@@ -373,8 +374,14 @@ namespace GameLauncher
 
         private static void TryDelete(string path)
         {
-            try { File.Delete(path); }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            try
+            {
+                File.Delete(path);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Log.Warn($"Could not delete {path}.", ex);
+            }
         }
     }
 
@@ -384,27 +391,38 @@ namespace GameLauncher
         private const int ErrorHandleDiskFull = unchecked((int)0x80070027);
         private const int ErrorDiskFull = unchecked((int)0x80070070);
 
-        public static bool IsFull(IOException ex) => ex.HResult == ErrorDiskFull || ex.HResult == ErrorHandleDiskFull;
+        /// <summary>ENOSPC on Linux and macOS: .NET puts the errno in HResult there.</summary>
+        private const int NoSpace = 28;
+
+        public static bool IsFull(IOException ex) =>
+            ex.HResult == ErrorDiskFull || ex.HResult == ErrorHandleDiskFull || ex.HResult == NoSpace;
 
         public static LauncherException Full(Exception inner) => new LauncherException("Not enough disk space",
             "Your drive ran out of space. Free some space, then try again: the download picks up where it stopped.", inner);
 
         public static LauncherException CannotWrite(string folder, Exception inner) => new LauncherException("Can't write files",
-            $"Windows did not let Arcana Launcher write to {folder}.\n\nIf your antivirus blocks it, allow Arcana Launcher, then try again.", inner);
+            $"{LauncherPlatform.Current.Text.OsName} did not let Arcana Launcher write to {folder}.\n\n" +
+            "If your antivirus blocks it, allow Arcana Launcher, then try again.", inner);
 
-        /// <summary>Free bytes on the drive holding <paramref name="path"/>, or null when Windows won't say.</summary>
-        public static long? FreeBytes(string path)
+        /// <summary>
+        /// Free bytes on <paramref name="volume"/> (a drive root or mount point, LauncherPlatform.VolumeOf), or null when
+        /// the OS won't say.
+        /// </summary>
+        public static long? FreeBytes(string volume)
         {
             try
             {
-                var root = Path.GetPathRoot(Path.GetFullPath(path));
-                return string.IsNullOrEmpty(root) ? (long?)null : new DriveInfo(root).AvailableFreeSpace;
+                return string.IsNullOrEmpty(volume) ? (long?)null : new DriveInfo(volume).AvailableFreeSpace;
             }
             catch (Exception ex) when (ex is IOException || ex is ArgumentException || ex is UnauthorizedAccessException)
             {
+                Log.Warn($"Could not read the free space on {volume}; not checking it.", ex);
                 return null;
             }
         }
+
+        /// <summary>A volume as the player reads it: "C:" for "C:\", a mount point as it is.</summary>
+        public static string VolumeName(string volume) => volume.Length > 1 ? volume.TrimEnd('\\', '/') : volume;
 
         public static string Megabytes(long bytes) => (bytes / (1024.0 * 1024.0)).ToString("0.0") + " MB";
     }
