@@ -178,9 +178,17 @@ jobs:
           if-no-files-found: error
 
   release:
-    runs-on: ubuntu-latest
+    runs-on: github-runners
+    # Public repo: a fork pull request must never run on the cluster's runners.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     needs: build
     steps:
+      # The cluster runner image has no gh (GitHub's hosted Ubuntu did).
+      - name: Install gh
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends gh
+
       - name: Download artifact
         uses: actions/download-artifact@v4
         with:
