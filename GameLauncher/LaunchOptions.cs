@@ -10,8 +10,9 @@ namespace GameLauncher
     ///   --adopt "&lt;folder&gt;"            move the game folder a launcher left in &lt;folder&gt; (the installer passes it)
     ///   --updated-from-pid &lt;pid&gt;        started by a launcher that just updated itself (LauncherSelfUpdate)
     /// Without a channel flag the launcher opens on the server picked last time (LauncherSettings), else Live.
-    /// A non-release build also reads ARCANA_LAUNCHER_SERVER_URL (another game server) and ARCANA_LAUNCHER_RELEASES_URL
-    /// (another place to update from); without the second it never updates itself. A release build ignores both.
+    /// A non-release build also reads ARCANA_LAUNCHER_SERVER_URL (another game server), ARCANA_LAUNCHER_RELEASES_URL
+    /// (another place to update from; without it, it never updates itself) and ARCANA_LAUNCHER_TIDAN_RELEASES_URL (another
+    /// place to look for Tidan Client; without it, it never offers the hand over). A release build ignores all three.
     /// </summary>
     internal sealed class LaunchOptions
     {
@@ -25,6 +26,8 @@ namespace GameLauncher
         public int UpdatedFromPid { get; private set; }
         /// <summary>Where launcher releases come from, or null when this build does not update itself.</summary>
         public string ReleasesUrl { get; private set; }
+        /// <summary>Where Tidan Client releases come from (TidanClientHandover), or null when this build never offers it.</summary>
+        public string TidanReleasesUrl { get; private set; }
 #if DEBUG
         /// <summary>--preview &lt;state&gt;: shows the window in one state, no network (screenshots of every state).</summary>
         public string Preview { get; private set; }
@@ -53,6 +56,7 @@ namespace GameLauncher
             if (releaseBuild)
             {
                 options.ReleasesUrl = LauncherSelfUpdate.GitHubReleases;
+                options.TidanReleasesUrl = TidanClientHandover.GitHubReleases;
             }
             else
             {
@@ -62,6 +66,9 @@ namespace GameLauncher
                 var releases = environment("ARCANA_LAUNCHER_RELEASES_URL");
                 if (!string.IsNullOrWhiteSpace(releases) && Uri.TryCreate(releases, UriKind.Absolute, out _))
                     options.ReleasesUrl = releases.TrimEnd('/');
+                var tidan = environment("ARCANA_LAUNCHER_TIDAN_RELEASES_URL");
+                if (!string.IsNullOrWhiteSpace(tidan) && Uri.TryCreate(tidan, UriKind.Absolute, out _))
+                    options.TidanReleasesUrl = tidan.TrimEnd('/');
             }
             options.Channel = options.Resolve(channel);
             if (string.IsNullOrWhiteSpace(options.AdoptFrom)) options.AdoptFrom = null;

@@ -44,7 +44,8 @@ namespace GameLauncher
                      $"from {LauncherInfo.ExeDir} on {RuntimeInformation.OSDescription}; channel {options.Channel.Name} " +
                      $"({options.ChannelSource}) " +
                      $"({options.Channel.ServerUrl}); installed copy: {LauncherInfo.RunsFromInstall()}; " +
-                     $"updates from: {options.ReleasesUrl ?? "nowhere (local build)"}");
+                     $"updates from: {options.ReleasesUrl ?? "nowhere (local build)"}; " +
+                     $"Tidan Client from: {options.TidanReleasesUrl ?? "nowhere (local build)"}");
 
 #if DEBUG
             if (options.Preview != null)

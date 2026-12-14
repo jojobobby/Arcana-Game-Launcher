@@ -58,6 +58,7 @@ namespace GameLauncher.Tests
         {
             "ARCANA_LAUNCHER_SERVER_URL" => "http://127.0.0.1:8123",
             "ARCANA_LAUNCHER_RELEASES_URL" => "http://127.0.0.1:8123/releases/",
+            "ARCANA_LAUNCHER_TIDAN_RELEASES_URL" => "http://127.0.0.1:8123/tidan/",
             _ => null,
         };
 
@@ -67,6 +68,7 @@ namespace GameLauncher.Tests
             var options = LaunchOptions.Parse(new string[0], Env, releaseBuild: true);
             Assert.That(options.Channel.ServerUrl, Is.EqualTo("https://app.tidansrealm.com"));
             Assert.That(options.ReleasesUrl, Is.EqualTo(LauncherSelfUpdate.GitHubReleases));
+            Assert.That(options.TidanReleasesUrl, Is.EqualTo(TidanClientHandover.GitHubReleases));
         }
 
         [Test]
@@ -75,9 +77,11 @@ namespace GameLauncher.Tests
             var overridden = LaunchOptions.Parse(new string[0], Env, releaseBuild: false);
             Assert.That(overridden.Channel.ServerUrl, Is.EqualTo("http://127.0.0.1:8123"));
             Assert.That(overridden.ReleasesUrl, Is.EqualTo("http://127.0.0.1:8123/releases"));
+            Assert.That(overridden.TidanReleasesUrl, Is.EqualTo("http://127.0.0.1:8123/tidan"));
 
             var plain = LaunchOptions.Parse(new string[0], name => null, releaseBuild: false);
             Assert.That(plain.ReleasesUrl, Is.Null);
+            Assert.That(plain.TidanReleasesUrl, Is.Null, "a local build never offers Tidan Client unless told where");
             Assert.That(plain.Channel, Is.SameAs(LauncherChannel.Production));
         }
 

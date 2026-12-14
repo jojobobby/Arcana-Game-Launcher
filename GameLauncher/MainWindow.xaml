@@ -541,5 +541,48 @@
                 </StackPanel>
             </Border>
         </Grid>
+
+        <!-- The hand over to Tidan Client (TidanClientHandover), shown once Tidan Client has a production release.
+             The code panel's look; last in the grid, so it covers the window until the player picks. -->
+        <Grid Name="HandoverOverlay"
+              Visibility="Collapsed"
+              Background="#cc071018"
+              KeyboardNavigation.TabNavigation="Cycle"
+              KeyboardNavigation.DirectionalNavigation="Cycle"
+              PreviewKeyDown="HandoverOverlay_PreviewKeyDown">
+            <Border HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Width="340"
+                    Background="#f20b1822"
+                    BorderBrush="#4f6b7a"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="18,14">
+                <StackPanel>
+                    <TextBlock Text="Arcana Launcher is now Tidan Client"
+                               FontSize="13"
+                               FontWeight="SemiBold"
+                               Foreground="#fff8e8"/>
+                    <TextBlock Text="Tidan Client installs and updates every Tidan Games game. Your Arcana install carries over."
+                               FontSize="12"
+                               Foreground="#b9d7df"
+                               TextWrapping="Wrap"
+                               Margin="0,2,0,0"/>
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                Margin="0,12,0,0">
+                        <Button Name="HandoverNotNowButton"
+                                Style="{StaticResource SecondaryButton}"
+                                Content="Not now"
+                                Click="HandoverNotNow_Click"
+                                Margin="0,0,8,0"/>
+                        <Button Name="HandoverGetButton"
+                                Style="{StaticResource DownloadButton}"
+                                Content="Get Tidan Client"
+                                Click="HandoverGet_Click"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

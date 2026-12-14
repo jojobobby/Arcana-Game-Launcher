@@ -22,6 +22,7 @@ namespace GameLauncher
     ///   Uninstall  remove the game files (the launcher stays; Windows' Apps list removes the launcher)
     /// On open: a release build updates itself first (LauncherSelfUpdate), then the window shows what is installed, and
     /// polls the server every 15 s for its state and build. A copy run from outside its install offers the installer.
+    /// Once Tidan Client has a production release, the window offers it over everything (TidanClientHandover).
     /// </summary>
     public partial class MainWindow : Window
     {
@@ -40,6 +41,8 @@ namespace GameLauncher
         // What settings.json holds (the picked server, the development access code); saved whole on every change.
         private readonly LauncherSettings _settings;
         private readonly LauncherSelfUpdate _selfUpdate;
+        // Null in a build that never offers Tidan Client (a local build without ARCANA_LAUNCHER_TIDAN_RELEASES_URL).
+        private readonly TidanClientHandover _handover;
         private readonly DispatcherTimer _pollTimer;
         private readonly DispatcherTimer _backgroundTimer;
         private readonly string[] _backgrounds =
@@ -78,6 +81,8 @@ namespace GameLauncher
             App.Codes.Set(options.Resolve(LauncherChannel.Development).ServerUrl, _settings.DevelopmentCode);
             _selfUpdate = options.ReleasesUrl == null ? null
                 : new LauncherSelfUpdate(App.Http, options.ReleasesUrl, LauncherInfo.ExePath);
+            _handover = options.TidanReleasesUrl == null ? null
+                : new TidanClientHandover(App.Http, options.TidanReleasesUrl, new WindowsTidanClientPlatform());
 
             ShowChannel();
             LauncherVersionText.Text = "Launcher " + LauncherInfo.Version + (LauncherInfo.IsReleaseBuild ? "" : " (local build)");
@@ -336,6 +341,9 @@ namespace GameLauncher
             if (await UpdateLauncherAsync())
                 return;
 
+            // Not awaited: the server poll and the window carry on while GitHub is asked.
+            OfferTidanClient();
+
             if (_options.AdoptFrom != null)
                 AdoptOldInstall(_options.AdoptFrom);
             RefreshBanner();
@@ -536,6 +544,11 @@ namespace GameLauncher
             _busy = false;
             _work?.Dispose();
             _work = null;
+            if (_handoverWaiting && !_closing)
+            {
+                _handoverWaiting = false;
+                ShowHandover();
+            }
         }
 
         private async void Play_Click(object sender, RoutedEventArgs e) =>
@@ -1008,6 +1021,120 @@ namespace GameLauncher
             }
         }
 
+        // ---- Hand over to Tidan Client ---------------------------------------------------------------------------
+
+        private const string HandoverFailedText = "Tidan Client couldn't be downloaded, so nothing changed.";
+
+        // The offer from this start's check, kept while the panel can be shown or clicked.
+        private TidanClientOffer _handoverOffer;
+        // The check answered while a job ran: the panel opens when the job ends (EndJob).
+        private bool _handoverWaiting;
+        // The window is closing (a game or another program started): nothing opens over it any more.
+        private bool _closing;
+
+        /// <summary>
+        /// Asks Tidan Client's releases whether it has a production release, and offers it when it does. Never throws for
+        /// a network or metadata problem (TidanClientHandover logs it); until there is a release the launcher is unchanged.
+        /// </summary>
+        private async void OfferTidanClient()
+        {
+            if (_handover == null) return;
+            var offer = await _handover.CheckAsync(CancellationToken.None);
+            if (offer == null || _closing) return;
+            _handoverOffer = offer;
+            if (_busy)
+            {
+                Log.Info("A job is running; the Tidan Client offer opens when it ends.");
+                _handoverWaiting = true;
+                return;
+            }
+            ShowHandover();
+        }
+
+        private void ShowHandover()
+        {
+            if (_handoverOffer == null) return;
+            HandoverGetButton.Content = _handoverOffer.Action == TidanClientAction.Open ? "Open Tidan Client" : "Get Tidan Client";
+            HandoverOverlay.Visibility = Visibility.Visible;
+            HandoverGetButton.Focus();
+        }
+
+        private void HideHandover() => HandoverOverlay.Visibility = Visibility.Collapsed;
+
+        private void HandoverNotNow_Click(object sender, RoutedEventArgs e)
+        {
+            Log.Info("Tidan Client offer: Not now. Offered again on the next start.");
+            HideHandover();
+        }
+
+        private async void HandoverGet_Click(object sender, RoutedEventArgs e)
+        {
+            var offer = _handoverOffer;
+            if (offer == null || _busy) return;
+            HideHandover();
+            if (offer.Action == TidanClientAction.Open)
+            {
+                Log.Info($"Tidan Client offer: opening {offer.ClientExe}; Arcana Launcher closes.");
+                StartOtherLauncher(offer.ClientExe, Array.Empty<string>());
+                return;
+            }
+            await InstallTidanClientAsync(offer);
+        }
+
+        /// <summary>Downloads and checks the Tidan Client installer, runs it, and closes. A failure leaves the launcher as it was.</summary>
+        private async Task InstallTidanClientAsync(TidanClientOffer offer)
+        {
+            BeginJob(cancellable: true);
+            var cancel = _work.Token;
+            string finalStatus = null, finalDetail = null;
+            try
+            {
+                SetStatus("Downloading Tidan Client", "");
+                _speedClock.Restart();
+                _speedBytes = 0;
+                _speed = 0;
+                Log.Info($"Tidan Client offer: downloading {offer.InstallerUrl}.");
+                var setup = await _handover.DownloadInstallerAsync(offer, LauncherInfo.DownloadsDir, new Progress<DownloadProgress>(p =>
+                {
+                    UpdateProgress.Value = 100 * p.Fraction;
+                    DetailText.Text = p.Note ?? DownloadDetail(p);
+                }), cancel);
+                SetStatus("Starting the Tidan Client installer", "");
+                Log.Info($"Running {setup} {string.Join(" ", _handover.InstallerArguments)}; Arcana Launcher closes.");
+                StartOtherLauncher(setup, _handover.InstallerArguments.ToArray());
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+            {
+                Log.Info("Tidan Client download cancelled by the player.");
+                finalStatus = "Download cancelled";
+                finalDetail = "It picks up where it stopped next time.";
+            }
+            catch (LauncherException ex)
+            {
+                Log.Warn($"Tidan Client download failed: {ex.Title}: {ex.Message}", ex.InnerException);
+                finalStatus = "Download failed";
+                finalDetail = HandoverFailedText;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                Log.Error("Tidan Client download failed.", ex);
+                finalStatus = "Download failed";
+                finalDetail = HandoverFailedText;
+            }
+            finally
+            {
+                if (_busy) EndJob();
+                if (IsLoaded && !_closing) ShowIdle(finalStatus, finalDetail);
+            }
+        }
+
+        private void HandoverOverlay_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key != System.Windows.Input.Key.Escape) return;
+            HandoverNotNow_Click(sender, e);
+            e.Handled = true;
+        }
+
         // ---- Window ---------------------------------------------------------------------------------------------
 
         [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
@@ -1045,6 +1172,7 @@ namespace GameLauncher
                 e.Cancel = true;
                 return;
             }
+            _closing = true;
             _work?.Cancel();
             _pollTimer.Stop();
             _backgroundTimer.Stop();
@@ -1154,6 +1282,30 @@ namespace GameLauncher
                     CodeOverlay.Visibility = Visibility.Visible;
                     if (state == "code-wrong") CodeBox.Password = "example";
                     CodeBox.Focus();
+                    break;
+                case "handover":
+                case "handover-open":
+                    SetStatus("Ready to play", "app.tidansrealm.com", Green);
+                    UpdateProgress.Value = 100;
+                    SetPlay("Play", "SmallPlayButton");
+                    UpdateButton.IsEnabled = false;
+                    _handoverOffer = new TidanClientOffer
+                    {
+                        Action = state == "handover-open" ? TidanClientAction.Open : TidanClientAction.Install,
+                    };
+                    ShowHandover();
+                    break;
+                case "handover-downloading":
+                    BeginJob(true);
+                    SetStatus("Downloading Tidan Client", "18.4 of 42.8 MB, 5.1 MB/s");
+                    UpdateProgress.Value = 43;
+                    SetPlay("Play", "SmallPlayButton");
+                    break;
+                case "handover-failed":
+                    SetStatus("Download failed", HandoverFailedText);
+                    UpdateProgress.Value = 100;
+                    SetPlay("Play", "SmallPlayButton");
+                    UpdateButton.IsEnabled = false;
                     break;
                 case "verified":
                     SetStatus("All files are OK", "Every game file matches the release.");

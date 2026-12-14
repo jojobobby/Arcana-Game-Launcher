@@ -47,6 +47,13 @@ to remove the game's own settings and data too (default: keep them).
 - One launcher runs at a time; starting it again brings the open one forward.
 - A copy run from Downloads (or anywhere outside its install) offers to install itself, and takes the game it already
   downloaded along.
+- **Tidan Client hand over.** Tidan Client replaces this launcher. Once
+  [Tidan-Client-Releases](https://github.com/jojobobby/Tidan-Client-Releases/releases) has a release marked Latest (a
+  prerelease never is), the launcher offers it on start: **Get Tidan Client** downloads `TidanClientSetup.exe` from that
+  release (size and SHA-256 from its `launcher-metadata.json`), runs it with `/SILENT` and closes; **Not now** asks
+  again next start. If `%LocalAppData%\Programs\Tidan Client\TidanClient.exe` exists, the button is **Open Tidan
+  Client**. Tidan Client takes the game folders over by itself. Until that release exists nothing changes
+  (`GameLauncher/TidanClientHandover.cs`).
 
 ### How the game is served
 
@@ -98,8 +105,9 @@ dotnet publish GameLauncher/GameLauncher.csproj -c Release -r win-x64 --self-con
 ```
 
 A local build never updates itself from GitHub (only CI's `-p:ArcanaReleaseBuild=true` builds do). To try it against a
-local server, set `ARCANA_LAUNCHER_SERVER_URL` (a game server) and `ARCANA_LAUNCHER_RELEASES_URL` (where releases come
-from); release builds ignore both. A debug build also takes `--preview <state>` to show the window in one state with no
+local server, set `ARCANA_LAUNCHER_SERVER_URL` (a game server), `ARCANA_LAUNCHER_RELEASES_URL` (where releases come
+from) and `ARCANA_LAUNCHER_TIDAN_RELEASES_URL` (where Tidan Client releases come from; without it a local build never
+offers the hand over); release builds ignore all three. A debug build also takes `--preview <state>` to show the window in one state with no
 network.
 
 ## Releasing
